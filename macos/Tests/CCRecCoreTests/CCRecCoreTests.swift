@@ -89,6 +89,10 @@ struct CCRecCoreTests {
 
             let paths = CCRecPaths(home: home, claudeConfigDir: dir)
 
+            #expect(!SpoolQueue.isOptedOut(cwd: "/"))
+            #expect(!SpoolQueue.isOptedOut(cwd: elsewhere.path))
+            #expect(SpoolQueue.isOptedOut(cwd: deep.path))
+
             HookProcessor.run(input: "not json", paths: paths, environment: ["CCREC_NO_INGEST": "1"])
             HookProcessor.run(input: #"{"session_id":"../escape","transcript_path":"/tmp/x.jsonl","hook_event_name":"Stop"}"#, paths: paths, environment: ["CCREC_NO_INGEST": "1"])
             #expect(!FileManager.default.fileExists(atPath: paths.spoolDir.path))

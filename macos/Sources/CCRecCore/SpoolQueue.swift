@@ -92,16 +92,17 @@ public enum SpoolQueue {
     public static func isOptedOut(cwd: String) -> Bool {
         guard !cwd.isEmpty else { return false }
         let fm = FileManager.default
-        var dir = URL(fileURLWithPath: cwd).standardizedFileURL
+        var path = (cwd as NSString).standardizingPath
         while true {
-            if fm.fileExists(atPath: dir.appendingPathComponent(".ccrec-ignore").path) {
+            let candidate = (path as NSString).appendingPathComponent(".ccrec-ignore")
+            if fm.fileExists(atPath: candidate) {
                 return true
             }
-            let parent = dir.deletingLastPathComponent()
-            if parent.path == dir.path {
+            let parent = (path as NSString).deletingLastPathComponent
+            if parent.isEmpty || parent == path {
                 return false
             }
-            dir = parent
+            path = parent
         }
     }
 

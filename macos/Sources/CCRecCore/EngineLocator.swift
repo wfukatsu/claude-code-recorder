@@ -145,15 +145,15 @@ public enum EngineLocator {
             searchStarts.append(exec.resolvingSymlinksInPath().deletingLastPathComponent())
         }
         for start in searchStarts {
-            var dir = start.standardizedFileURL
+            var dirPath = (start.path as NSString).standardizingPath
             for _ in 0..<8 {
-                let candidate = dir.appendingPathComponent("lib/ccrec-engine.jar", isDirectory: false)
-                if fm.fileExists(atPath: candidate.path) {
-                    return candidate
+                let candidatePath = (dirPath as NSString).appendingPathComponent("lib/ccrec-engine.jar")
+                if fm.fileExists(atPath: candidatePath) {
+                    return URL(fileURLWithPath: candidatePath, isDirectory: false)
                 }
-                let parent = dir.deletingLastPathComponent()
-                if parent.path == dir.path { break }
-                dir = parent
+                let parent = (dirPath as NSString).deletingLastPathComponent
+                if parent.isEmpty || parent == dirPath { break }
+                dirPath = parent
             }
         }
         return nil
