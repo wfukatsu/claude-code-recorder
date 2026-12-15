@@ -7,9 +7,12 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import dev.ccrec.cli.IngestLock;
+import dev.ccrec.cli.PromptCoachAnalyzer;
 import dev.ccrec.cli.SessionMarkdown;
 import dev.ccrec.cli.SessionSummary;
+import dev.ccrec.cli.SkillUsage;
 import dev.ccrec.cli.SpoolQueue;
+import dev.ccrec.cli.SummaryCache;
 import dev.ccrec.model.Account;
 import dev.ccrec.model.MessageRecord;
 import dev.ccrec.model.SessionRecord;
@@ -80,14 +83,39 @@ public final class UiServer implements AutoCloseable {
           "png", "image/png",
           "ico", "image/x-icon");
 
+  public record IngestResult(int ingested, int failed, int waiting) {}
+
+  public record ImportResult(int imported, int skipped, int failed, List<String> errors) {}
+
+  @FunctionalInterface
+  public interface IngestHandler {
+    IngestResult ingest(String sessionId) throws IOException;
+  }
+
+  @FunctionalInterface
+  public interface ImportHandler {
+    ImportResult importPaths(List<String> paths) throws IOException;
+  }
+
   private final RecordStore store;
   private final String currentAccountId;
   private final String token;
   private final Path home;
   private final Path config;
   private final JsonNode launcher;
+  private final IngestHandler ingestHandler;
+  private final ImportHandler importHandler;
+  private final long startedAtMs = System.currentTimeMillis();
   private final HttpServer server;
-  private final ExecutorService workers = Executors.newFixedThreadPool(4);
+  private final ExecutorService workers =
+      Executors.newCachedThreadPool(
+          r -> {
+            Thread t = new Thread(r, "ccrec-ui-worker");
+            t.setDaemon(true);
+            return t;
+          });
+  private final Set<OutputStream> eventSubscribers = java.util.concurrent.ConcurrentHashMap.newKeySet();
+  private volatile boolean closed = false;
   private final Map<String, Optional<NetworkUse.Use>> networkUses = new java.util.concurrent.ConcurrentHashMap<>();
 
   /**
@@ -106,12 +134,41 @@ public final class UiServer implements AutoCloseable {
   public UiServer(
       RecordStore store, String currentAccountId, int port, String token, Path home, Path config, JsonNode launcher)
       throws IOException {
+    this(store, currentAccountId, port, token, home, config, launcher, null);
+  }
+
+  public UiServer(
+      RecordStore store,
+      String currentAccountId,
+      int port,
+      String token,
+      Path home,
+      Path config,
+      JsonNode launcher,
+      IngestHandler ingestHandler)
+      throws IOException {
+    this(store, currentAccountId, port, token, home, config, launcher, ingestHandler, null);
+  }
+
+  public UiServer(
+      RecordStore store,
+      String currentAccountId,
+      int port,
+      String token,
+      Path home,
+      Path config,
+      JsonNode launcher,
+      IngestHandler ingestHandler,
+      ImportHandler importHandler)
+      throws IOException {
     this.store = store;
     this.currentAccountId = currentAccountId;
     this.token = token;
     this.home = home;
     this.config = config;
     this.launcher = launcher;
+    this.ingestHandler = ingestHandler;
+    this.importHandler = importHandler;
     this.server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 0);
     server.createContext("/", this::handle);
     server.setExecutor(workers);
@@ -132,8 +189,40 @@ public final class UiServer implements AutoCloseable {
 
   @Override
   public void close() {
+    closed = true;
+    for (OutputStream out : eventSubscribers) {
+      try {
+        out.close();
+      } catch (IOException ignored) {
+        // Already closed.
+      }
+    }
+    eventSubscribers.clear();
     server.stop(0);
     workers.shutdownNow();
+  }
+
+  /** Broadcasts an SSE event to all connected native app subscribers. */
+  public void emitEvent(String type, ObjectNode payload) {
+    if (eventSubscribers.isEmpty()) {
+      return;
+    }
+    try {
+      String frame = "event: " + type + "\ndata: " + JSON.writeValueAsString(payload) + "\n\n";
+      byte[] bytes = frame.getBytes(StandardCharsets.UTF_8);
+      for (OutputStream out : eventSubscribers) {
+        try {
+          synchronized (out) {
+            out.write(bytes);
+            out.flush();
+          }
+        } catch (IOException e) {
+          eventSubscribers.remove(out);
+        }
+      }
+    } catch (IOException ignored) {
+      // Serialization of ObjectNode cannot fail in practice.
+    }
   }
 
   private String cookieName() {
@@ -166,16 +255,51 @@ public final class UiServer implements AutoCloseable {
         exchange.sendResponseHeaders(302, -1);
         return;
       }
-      if (!same(cookie(exchange))) {
+      boolean bearerAuth = same(bearer(exchange));
+      boolean cookieAuth = !bearerAuth && same(cookie(exchange));
+      if (!bearerAuth && !cookieAuth) {
         text(exchange, 401, "Open the address that \"ccrec ui\" printed: it carries this run's token.");
         return;
       }
-      if (exchange.getRequestMethod().equals("POST") && path.equals("/api/sessions/delete")) {
-        delete(exchange);
+      String method = exchange.getRequestMethod();
+      if (method.equals("POST") && path.equals("/api/sessions/delete")) {
+        delete(exchange, bearerAuth);
         return;
       }
-      if (!exchange.getRequestMethod().equals("GET")) {
+      if (method.equals("POST") && path.equals("/api/sessions/delete-by-age")) {
+        deleteByAge(exchange, bearerAuth);
+        return;
+      }
+      if (method.equals("POST") && path.equals("/api/database/purge")) {
+        purgeDatabase(exchange, bearerAuth);
+        return;
+      }
+      if (method.equals("POST") && path.equals("/api/ingest")) {
+        triggerIngest(exchange, query, bearerAuth);
+        return;
+      }
+      if (method.equals("POST") && path.equals("/api/import")) {
+        triggerImport(exchange, bearerAuth);
+        return;
+      }
+      if (method.equals("PUT") && path.equals("/api/config")) {
+        putConfig(exchange, bearerAuth);
+        return;
+      }
+      if (method.equals("POST") && path.equals("/api/maintenance/vacuum")) {
+        vacuum(exchange, bearerAuth);
+        return;
+      }
+      if (method.equals("POST") && path.equals("/api/coach/analyze")) {
+        coachAnalyze(exchange, bearerAuth);
+        return;
+      }
+      if (!method.equals("GET")) {
         text(exchange, 405, "GET only");
+        return;
+      }
+      if (path.equals("/api/events")) {
+        events(exchange);
         return;
       }
       if (STATIC.containsKey(path)) {
@@ -198,6 +322,14 @@ public final class UiServer implements AutoCloseable {
   private boolean same(String given) {
     return given != null
         && MessageDigest.isEqual(given.getBytes(StandardCharsets.UTF_8), token.getBytes(StandardCharsets.UTF_8));
+  }
+
+  private String bearer(HttpExchange exchange) {
+    String auth = exchange.getRequestHeaders().getFirst("Authorization");
+    if (auth != null && auth.startsWith("Bearer ")) {
+      return auth.substring("Bearer ".length()).strip();
+    }
+    return null;
   }
 
   private String cookie(HttpExchange exchange) {
@@ -234,12 +366,23 @@ public final class UiServer implements AutoCloseable {
    * request has to be one only this page's script can make: JSON, with a header of ours, from our
    * own origin — a form on another site can send none of the three.
    */
-  private void delete(HttpExchange exchange) throws IOException {
+  private boolean mutationAllowed(HttpExchange exchange, boolean bearerAuth) {
     String origin = exchange.getRequestHeaders().getFirst("Origin");
+    boolean badOrigin =
+        origin != null && !Set.of("http://127.0.0.1:" + port(), "http://localhost:" + port()).contains(origin);
+    if (badOrigin) {
+      return false;
+    }
+    if (bearerAuth) {
+      return true;
+    }
     String contentType = String.valueOf(exchange.getRequestHeaders().getFirst("Content-Type"));
-    if (!"1".equals(exchange.getRequestHeaders().getFirst("X-Ccrec-Ui"))
-        || !contentType.startsWith("application/json")
-        || origin != null && !Set.of("http://127.0.0.1:" + port(), "http://localhost:" + port()).contains(origin)) {
+    return "1".equals(exchange.getRequestHeaders().getFirst("X-Ccrec-Ui"))
+        && contentType.startsWith("application/json");
+  }
+
+  private void delete(HttpExchange exchange, boolean bearerAuth) throws IOException {
+    if (!mutationAllowed(exchange, bearerAuth)) {
       json(exchange, 403, JSON.createObjectNode().put("error", "not a request from the ccrec ui page"));
       return;
     }
@@ -284,16 +427,640 @@ public final class UiServer implements AutoCloseable {
             SpoolQueue.forget(home.resolve("spool"), entry.getKey(), true);
           }
         }
+        SummaryCache.write(home, store, currentAccountId);
       }
     }
+    emitEvent("session_deleted", answer);
     json(exchange, 200, answer);
+  }
+
+  /** Bulk delete sessions older than a cutoff date/age, with optional dryRun preview. */
+  private void deleteByAge(HttpExchange exchange, boolean bearerAuth) throws IOException {
+    if (!mutationAllowed(exchange, bearerAuth)) {
+      json(exchange, 403, JSON.createObjectNode().put("error", "not an authorized mutation request"));
+      return;
+    }
+    if (home == null) {
+      json(exchange, 409, JSON.createObjectNode().put("error", "this server was started without a home to lock"));
+      return;
+    }
+    JsonNode body;
+    try {
+      body = JSON.readTree(exchange.getRequestBody().readNBytes(MAX_BODY_BYTES));
+    } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+      json(exchange, 400, JSON.createObjectNode().put("error", "invalid JSON body"));
+      return;
+    }
+    if (body == null) {
+      json(exchange, 400, JSON.createObjectNode().put("error", "missing request body"));
+      return;
+    }
+    java.time.Instant cutoff;
+    if (body.hasNonNull("olderThanDays")) {
+      int days = body.path("olderThanDays").asInt(-1);
+      if (days < 1 || days > 36500) {
+        json(exchange, 400, JSON.createObjectNode().put("error", "olderThanDays must be between 1 and 36500"));
+        return;
+      }
+      cutoff = java.time.Instant.now().minus(java.time.Duration.ofDays(days));
+    } else if (body.path("before").isTextual() && !body.path("before").asText().isBlank()) {
+      String raw = body.path("before").asText().strip();
+      try {
+        cutoff = java.time.LocalDate.parse(raw).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant();
+      } catch (java.time.format.DateTimeParseException notDate) {
+        try {
+          cutoff = java.time.Instant.parse(raw);
+        } catch (java.time.format.DateTimeParseException e) {
+          json(exchange, 400, JSON.createObjectNode().put("error", "before must be yyyy-mm-dd or ISO-8601 instant"));
+          return;
+        }
+      }
+    } else {
+      json(exchange, 400, JSON.createObjectNode().put("error", "specify olderThanDays or before"));
+      return;
+    }
+
+    boolean dryRun = body.path("dryRun").asBoolean(true);
+    String accountId =
+        body.path("accountId").isTextual() && !body.path("accountId").asText().isBlank()
+            ? body.path("accountId").asText()
+            : currentAccountId;
+    if (accountId == null || accountId.isBlank()) {
+      json(exchange, 400, JSON.createObjectNode().put("error", "accountId is required"));
+      return;
+    }
+
+    List<SessionRecord> matching = new java.util.ArrayList<>();
+    for (SessionRecord s : store.sessions(accountId, Integer.MAX_VALUE)) {
+      long lastActivity = s.endedAt() != null ? s.endedAt() : s.startedAt();
+      if (lastActivity < cutoff.toEpochMilli()) {
+        matching.add(s);
+      }
+    }
+    ObjectNode answer = JSON.createObjectNode();
+    answer.put("dryRun", dryRun);
+    answer.put("cutoff", cutoff.toString());
+    answer.put("count", matching.size());
+    ArrayNode items = answer.putArray("sessions");
+    for (SessionRecord s : matching) {
+      ObjectNode row = items.addObject();
+      row.put("sessionId", s.sessionId());
+      row.put("title", s.title());
+      row.put("projectPath", s.projectPath());
+      row.put("lastActivityAt", s.endedAt() != null ? s.endedAt() : s.startedAt());
+    }
+    if (dryRun || matching.isEmpty()) {
+      answer.put("deletedSessions", 0);
+      answer.put("deletedRecords", 0);
+      answer.put("deletedContents", 0);
+      json(exchange, 200, answer);
+      return;
+    }
+
+    int deletedSessions = 0;
+    long deletedRecords = 0;
+    long deletedContents = 0;
+    List<String> ids = matching.stream().map(SessionRecord::sessionId).toList();
+    synchronized (this) {
+      try (java.nio.channels.FileChannel channel = IngestLock.open(home);
+          java.nio.channels.FileLock lock = IngestLock.acquire(channel, LOCK_WAIT_MILLIS)) {
+        if (lock == null) {
+          json(exchange, 409, JSON.createObjectNode().put("error", "another ccrec process is writing; try again"));
+          return;
+        }
+        store.buildUsageIfMissing();
+        String hostId = launcher.path("hostId").isTextual() ? launcher.path("hostId").asText() : null;
+        for (int from = 0; from < ids.size(); from += MAX_DELETED_AT_ONCE) {
+          List<String> group = ids.subList(from, Math.min(from + MAX_DELETED_AT_ONCE, ids.size()));
+          for (Map.Entry<String, RecordStore.Deleted> entry : store.deleteSessions(group, accountId, hostId).entrySet()) {
+            if (entry.getValue().anything()) {
+              deletedSessions++;
+              deletedRecords += entry.getValue().messages();
+              deletedContents += entry.getValue().contents();
+              SpoolQueue.forget(home.resolve("spool"), entry.getKey(), false);
+            }
+          }
+        }
+        SummaryCache.write(home, store, accountId);
+      }
+    }
+    answer.put("deletedSessions", deletedSessions);
+    answer.put("deletedRecords", deletedRecords);
+    answer.put("deletedContents", deletedContents);
+    emitEvent("session_deleted", answer);
+    json(exchange, 200, answer);
+  }
+
+  /**
+   * Flexible database purge endpoint supporting scope ({@code older_than}, {@code date_range},
+   * {@code all}), optional account filter ({@code "*"} or omitted for all accounts), optional
+   * project filter, dry-run preview, and optional post-purge SQLite VACUUM.
+   */
+  private void purgeDatabase(HttpExchange exchange, boolean bearerAuth) throws IOException {
+    if (!mutationAllowed(exchange, bearerAuth)) {
+      json(exchange, 403, JSON.createObjectNode().put("error", "not an authorized mutation request"));
+      return;
+    }
+    if (home == null) {
+      json(exchange, 409, JSON.createObjectNode().put("error", "this server was started without a home to lock"));
+      return;
+    }
+    JsonNode body;
+    try {
+      body = JSON.readTree(exchange.getRequestBody().readNBytes(MAX_BODY_BYTES));
+    } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+      json(exchange, 400, JSON.createObjectNode().put("error", "invalid JSON body"));
+      return;
+    }
+    if (body == null || !body.isObject()) {
+      json(exchange, 400, JSON.createObjectNode().put("error", "missing request body"));
+      return;
+    }
+
+    String scope = body.path("scope").asText("older_than");
+    if (!Set.of("older_than", "date_range", "all").contains(scope)) {
+      json(exchange, 400, JSON.createObjectNode().put("error", "scope must be older_than, date_range, or all"));
+      return;
+    }
+
+    java.time.ZoneId zone = java.time.ZoneId.systemDefault();
+    Long fromMs = null;
+    Long toExclusiveMs = null;
+
+    if (scope.equals("older_than")) {
+      int days = body.path("olderThanDays").asInt(-1);
+      if (days < 1 || days > 36500) {
+        json(exchange, 400, JSON.createObjectNode().put("error", "olderThanDays must be between 1 and 36500"));
+        return;
+      }
+      toExclusiveMs = java.time.Instant.now().minus(java.time.Duration.ofDays(days)).toEpochMilli();
+    } else if (scope.equals("date_range")) {
+      String rawFrom = body.path("from").isTextual() ? body.path("from").asText().strip() : "";
+      String rawTo = body.path("to").isTextual() ? body.path("to").asText().strip() : "";
+      if (rawFrom.isEmpty() && rawTo.isEmpty()) {
+        json(exchange, 400, JSON.createObjectNode().put("error", "date_range requires at least one of from or to"));
+        return;
+      }
+      if (!rawFrom.isEmpty()) {
+        try {
+          fromMs = parseRangeBound(rawFrom, zone, false);
+        } catch (IllegalArgumentException e) {
+          json(exchange, 400, JSON.createObjectNode().put("error", "invalid from date: " + rawFrom));
+          return;
+        }
+      }
+      if (!rawTo.isEmpty()) {
+        try {
+          toExclusiveMs = parseRangeBound(rawTo, zone, true);
+        } catch (IllegalArgumentException e) {
+          json(exchange, 400, JSON.createObjectNode().put("error", "invalid to date: " + rawTo));
+          return;
+        }
+      }
+      if (fromMs != null && toExclusiveMs != null && fromMs >= toExclusiveMs) {
+        json(exchange, 400, JSON.createObjectNode().put("error", "from date must not be after to date"));
+        return;
+      }
+    }
+
+    boolean dryRun = body.path("dryRun").asBoolean(true);
+    boolean runVacuum = body.path("vacuum").asBoolean(false);
+    String requestedAccount = body.path("accountId").isTextual() ? body.path("accountId").asText().strip() : "";
+    String projectFilter = body.path("projectPath").isTextual() ? body.path("projectPath").asText().strip() : "";
+
+    List<String> targetAccounts = new java.util.ArrayList<>();
+    if (requestedAccount.isEmpty() || requestedAccount.equals("*")) {
+      for (Account acc : store.accounts()) {
+        targetAccounts.add(acc.accountId());
+      }
+    } else {
+      targetAccounts.add(requestedAccount);
+    }
+
+    Map<String, List<SessionRecord>> matchedByAccount = new java.util.LinkedHashMap<>();
+    List<SessionRecord> allMatched = new java.util.ArrayList<>();
+    for (String accId : targetAccounts) {
+      List<SessionRecord> hits = new java.util.ArrayList<>();
+      for (SessionRecord s : store.sessions(accId, Integer.MAX_VALUE)) {
+        long lastActivity = s.endedAt() != null ? s.endedAt() : s.startedAt();
+        if (fromMs != null && lastActivity < fromMs) {
+          continue;
+        }
+        if (toExclusiveMs != null && lastActivity >= toExclusiveMs) {
+          continue;
+        }
+        if (!projectFilter.isEmpty()) {
+          String sp = s.projectPath() == null ? "" : s.projectPath();
+          if (projectFilter.equals("(no project)")) {
+            if (!sp.isEmpty()) {
+              continue;
+            }
+          } else if (!sp.equals(projectFilter)) {
+            continue;
+          }
+        }
+        hits.add(s);
+        allMatched.add(s);
+      }
+      if (!hits.isEmpty()) {
+        matchedByAccount.put(accId, hits);
+      }
+    }
+    allMatched.sort(
+        java.util.Comparator.comparingLong((SessionRecord s) -> s.endedAt() != null ? s.endedAt() : s.startedAt())
+            .reversed());
+
+    String sqliteUrl = sqliteJdbcUrl();
+    Path sqlitePath = sqliteFilePath(sqliteUrl);
+    long beforeBytes = sqlitePath != null && Files.isRegularFile(sqlitePath) ? Files.size(sqlitePath) : 0;
+
+    ObjectNode answer = JSON.createObjectNode();
+    answer.put("dryRun", dryRun);
+    answer.put("scope", scope);
+    answer.put("matchedSessions", allMatched.size());
+    ArrayNode items = answer.putArray("sessions");
+    for (SessionRecord s : allMatched) {
+      ObjectNode row = items.addObject();
+      row.put("sessionId", s.sessionId());
+      row.put("accountId", s.accountId());
+      row.put("title", s.title());
+      row.put("projectPath", s.projectPath());
+      row.put("startedAt", s.startedAt());
+      row.put("lastActivityAt", s.endedAt() != null ? s.endedAt() : s.startedAt());
+    }
+
+    if (dryRun || allMatched.isEmpty()) {
+      answer.put("deletedSessions", 0);
+      answer.put("deletedRecords", 0);
+      answer.put("deletedContents", 0);
+      answer.put("vacuumed", false);
+      answer.put("beforeBytes", beforeBytes);
+      answer.put("afterBytes", beforeBytes);
+      answer.put("reclaimedBytes", 0);
+      json(exchange, 200, answer);
+      return;
+    }
+
+    int deletedSessions = 0;
+    long deletedRecords = 0;
+    long deletedContents = 0;
+    boolean vacuumed = false;
+    synchronized (this) {
+      try (java.nio.channels.FileChannel channel = IngestLock.open(home);
+          java.nio.channels.FileLock lock = IngestLock.acquire(channel, LOCK_WAIT_MILLIS)) {
+        if (lock == null) {
+          json(exchange, 409, JSON.createObjectNode().put("error", "another ccrec process is writing; try again"));
+          return;
+        }
+        store.buildUsageIfMissing();
+        String hostId = launcher.path("hostId").isTextual() ? launcher.path("hostId").asText() : null;
+        for (Map.Entry<String, List<SessionRecord>> entry : matchedByAccount.entrySet()) {
+          String accId = entry.getKey();
+          List<String> ids = entry.getValue().stream().map(SessionRecord::sessionId).toList();
+          for (int from = 0; from < ids.size(); from += MAX_DELETED_AT_ONCE) {
+            List<String> group = ids.subList(from, Math.min(from + MAX_DELETED_AT_ONCE, ids.size()));
+            for (Map.Entry<String, RecordStore.Deleted> res : store.deleteSessions(group, accId, hostId).entrySet()) {
+              if (res.getValue().anything()) {
+                deletedSessions++;
+                deletedRecords += res.getValue().messages();
+                deletedContents += res.getValue().contents();
+                SpoolQueue.forget(home.resolve("spool"), res.getKey(), false);
+              }
+            }
+          }
+        }
+        if (runVacuum && sqliteUrl != null) {
+          try (java.sql.Connection conn = java.sql.DriverManager.getConnection(sqliteUrl);
+              java.sql.Statement st = conn.createStatement()) {
+            st.execute("VACUUM");
+            vacuumed = true;
+          } catch (java.sql.SQLException ignored) {
+            // Non-fatal: deletions already succeeded.
+          }
+        }
+        SummaryCache.write(home, store, currentAccountId);
+      }
+    }
+    long afterBytes = sqlitePath != null && Files.isRegularFile(sqlitePath) ? Files.size(sqlitePath) : 0;
+    answer.put("deletedSessions", deletedSessions);
+    answer.put("deletedRecords", deletedRecords);
+    answer.put("deletedContents", deletedContents);
+    answer.put("vacuumed", vacuumed);
+    answer.put("beforeBytes", beforeBytes);
+    answer.put("afterBytes", afterBytes);
+    answer.put("reclaimedBytes", Math.max(0, beforeBytes - afterBytes));
+    emitEvent("session_deleted", answer);
+    json(exchange, 200, answer);
+  }
+
+  private static long parseRangeBound(String raw, java.time.ZoneId zone, boolean inclusiveEndOfDay) {
+    try {
+      java.time.LocalDate date = java.time.LocalDate.parse(raw);
+      return (inclusiveEndOfDay ? date.plusDays(1) : date).atStartOfDay(zone).toInstant().toEpochMilli();
+    } catch (java.time.format.DateTimeParseException notDate) {
+      try {
+        return java.time.Instant.parse(raw).toEpochMilli();
+      } catch (java.time.format.DateTimeParseException e) {
+        throw new IllegalArgumentException(e);
+      }
+    }
+  }
+
+  private String sqliteJdbcUrl() throws IOException {
+    if (config == null || !Files.isRegularFile(config)) {
+      return null;
+    }
+    java.util.Properties properties = new java.util.Properties();
+    try (InputStream in = Files.newInputStream(config)) {
+      properties.load(in);
+    }
+    String url = properties.getProperty("scalar.db.contact_points", "");
+    return url.startsWith("jdbc:sqlite:") ? url : null;
+  }
+
+  private static Path sqliteFilePath(String sqliteUrl) {
+    if (sqliteUrl == null || !sqliteUrl.startsWith("jdbc:sqlite:")) {
+      return null;
+    }
+    String pathStr = sqliteUrl.substring("jdbc:sqlite:".length());
+    int q = pathStr.indexOf('?');
+    if (q >= 0) {
+      pathStr = pathStr.substring(0, q);
+    }
+    return pathStr.isEmpty() ? null : Path.of(pathStr);
+  }
+
+  /** Triggers an immediate ingest of queued sessions (used by the native app and hook notifications). */
+  private void triggerIngest(HttpExchange exchange, Map<String, String> query, boolean bearerAuth) throws IOException {
+    if (!mutationAllowed(exchange, bearerAuth)) {
+      json(exchange, 403, JSON.createObjectNode().put("error", "not an authorized mutation request"));
+      return;
+    }
+    if (ingestHandler == null) {
+      json(exchange, 501, JSON.createObjectNode().put("error", "ingest is not enabled on this server"));
+      return;
+    }
+    String sessionId = query.get("session");
+    byte[] rawBody = exchange.getRequestBody().readNBytes(MAX_BODY_BYTES);
+    if ((sessionId == null || sessionId.isBlank()) && rawBody.length > 0) {
+      try {
+        JsonNode body = JSON.readTree(rawBody);
+        if (body != null && body.path("sessionId").isTextual()) {
+          sessionId = body.path("sessionId").asText();
+        }
+      } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+        json(exchange, 400, JSON.createObjectNode().put("error", "invalid JSON body"));
+        return;
+      }
+    }
+    if (sessionId != null && sessionId.isBlank()) {
+      sessionId = null;
+    }
+    emitEvent("ingest_started", JSON.createObjectNode().put("sessionId", sessionId == null ? "" : sessionId));
+    IngestResult result;
+    synchronized (this) {
+      result = ingestHandler.ingest(sessionId);
+    }
+    ObjectNode answer = JSON.createObjectNode();
+    answer.put("ingested", result.ingested());
+    answer.put("failed", result.failed());
+    answer.put("waiting", result.waiting());
+    emitEvent("ingest_finished", answer);
+    if (result.ingested() > 0) {
+      emitEvent("session_updated", answer);
+    }
+    json(exchange, 200, answer);
+  }
+
+  /** Imports transcript JSONL files or directories into the store. */
+  private void triggerImport(HttpExchange exchange, boolean bearerAuth) throws IOException {
+    if (!mutationAllowed(exchange, bearerAuth)) {
+      json(exchange, 403, JSON.createObjectNode().put("error", "not an authorized mutation request"));
+      return;
+    }
+    if (importHandler == null) {
+      json(exchange, 501, JSON.createObjectNode().put("error", "import is not enabled on this server"));
+      return;
+    }
+    JsonNode body;
+    try {
+      body = JSON.readTree(exchange.getRequestBody().readNBytes(MAX_BODY_BYTES));
+    } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+      json(exchange, 400, JSON.createObjectNode().put("error", "invalid JSON body"));
+      return;
+    }
+    List<String> paths = new java.util.ArrayList<>();
+    if (body != null) {
+      body.path("paths").forEach(p -> {
+        if (p.isTextual() && !p.asText().isBlank()) {
+          paths.add(p.asText());
+        }
+      });
+    }
+    if (paths.isEmpty()) {
+      json(exchange, 400, JSON.createObjectNode().put("error", "paths must contain at least one file or directory"));
+      return;
+    }
+    ImportResult result;
+    synchronized (this) {
+      result = importHandler.importPaths(paths);
+    }
+    ObjectNode answer = JSON.createObjectNode();
+    answer.put("imported", result.imported());
+    answer.put("skipped", result.skipped());
+    answer.put("failed", result.failed());
+    answer.set("errors", JSON.valueToTree(result.errors()));
+    if (result.imported() > 0) {
+      emitEvent("session_updated", answer);
+    }
+    json(exchange, 200, answer);
+  }
+
+  /** Atomically validates and saves {@code <home>/config.json} (0600). */
+  private void putConfig(HttpExchange exchange, boolean bearerAuth) throws IOException {
+    if (!mutationAllowed(exchange, bearerAuth)) {
+      json(exchange, 403, JSON.createObjectNode().put("error", "not an authorized mutation request"));
+      return;
+    }
+    if (home == null) {
+      json(exchange, 409, JSON.createObjectNode().put("error", "this server was started without a home"));
+      return;
+    }
+    JsonNode body;
+    try {
+      body = JSON.readTree(exchange.getRequestBody().readNBytes(MAX_BODY_BYTES));
+    } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+      json(exchange, 400, JSON.createObjectNode().put("error", "invalid JSON body"));
+      return;
+    }
+    if (body == null || !body.isObject()) {
+      json(exchange, 400, JSON.createObjectNode().put("error", "config must be a JSON object"));
+      return;
+    }
+    ObjectNode clean = JSON.createObjectNode();
+    clean.put("recordThinking", body.path("recordThinking").asBoolean(true));
+    clean.put("redact", body.path("redact").asBoolean(true));
+    if (body.has("exclude") && body.path("exclude").isArray()) {
+      ArrayNode ex = clean.putArray("exclude");
+      body.path("exclude").forEach(n -> {
+        if (n.isTextual() && !n.asText().isBlank()) {
+          ex.add(n.asText().strip());
+        }
+      });
+    }
+    if (body.has("localMcpServers") && body.path("localMcpServers").isArray()) {
+      ArrayNode local = clean.putArray("localMcpServers");
+      body.path("localMcpServers").forEach(n -> {
+        if (n.isTextual() && !n.asText().isBlank()) {
+          local.add(n.asText().strip());
+        }
+      });
+    }
+    byte[] formatted = (JSON.writerWithDefaultPrettyPrinter().writeValueAsString(clean) + "\n").getBytes(StandardCharsets.UTF_8);
+    SummaryCache.writeOwnerOnlyAtomic(home.resolve("config.json"), formatted);
+    networkUses.clear();
+    emitEvent("config_updated", clean);
+    json(exchange, 200, clean);
+  }
+
+  /** Runs SQLite VACUUM under {@link IngestLock} to reclaim freed space after deletions. */
+  private void vacuum(HttpExchange exchange, boolean bearerAuth) throws IOException {
+    if (!mutationAllowed(exchange, bearerAuth)) {
+      json(exchange, 403, JSON.createObjectNode().put("error", "not an authorized mutation request"));
+      return;
+    }
+    if (home == null || config == null || !Files.isRegularFile(config)) {
+      json(exchange, 409, JSON.createObjectNode().put("error", "database configuration unavailable"));
+      return;
+    }
+    java.util.Properties properties = new java.util.Properties();
+    try (InputStream in = Files.newInputStream(config)) {
+      properties.load(in);
+    }
+    String url = properties.getProperty("scalar.db.contact_points", "");
+    if (!url.startsWith("jdbc:sqlite:")) {
+      json(exchange, 400, JSON.createObjectNode().put("error", "VACUUM is only supported for SQLite"));
+      return;
+    }
+    String dbPathStr = url.substring("jdbc:sqlite:".length());
+    int q = dbPathStr.indexOf('?');
+    if (q >= 0) {
+      dbPathStr = dbPathStr.substring(0, q);
+    }
+    Path dbPath = Path.of(dbPathStr);
+    long before = Files.isRegularFile(dbPath) ? Files.size(dbPath) : 0;
+    synchronized (this) {
+      try (java.nio.channels.FileChannel channel = IngestLock.open(home);
+          java.nio.channels.FileLock lock = IngestLock.acquire(channel, LOCK_WAIT_MILLIS)) {
+        if (lock == null) {
+          json(exchange, 409, JSON.createObjectNode().put("error", "another ccrec process is writing; try again"));
+          return;
+        }
+        try (java.sql.Connection conn = java.sql.DriverManager.getConnection(url);
+            java.sql.Statement st = conn.createStatement()) {
+          st.execute("VACUUM");
+        } catch (java.sql.SQLException e) {
+          json(exchange, 500, JSON.createObjectNode().put("error", "VACUUM failed: " + e.getMessage()));
+          return;
+        }
+      }
+    }
+    long after = Files.isRegularFile(dbPath) ? Files.size(dbPath) : 0;
+    ObjectNode answer = JSON.createObjectNode();
+    answer.put("beforeBytes", before);
+    answer.put("afterBytes", after);
+    answer.put("reclaimedBytes", Math.max(0, before - after));
+    json(exchange, 200, answer);
+  }
+
+  /** Runs read-only prompt-coach quantitative analysis for the native macOS app. */
+  private void coachAnalyze(HttpExchange exchange, boolean bearerAuth) throws IOException {
+    if (!mutationAllowed(exchange, bearerAuth)) {
+      json(exchange, 403, JSON.createObjectNode().put("error", "not an authorized request"));
+      return;
+    }
+    JsonNode body;
+    byte[] raw = exchange.getRequestBody().readNBytes(MAX_BODY_BYTES);
+    try {
+      body = raw.length == 0 ? JSON.createObjectNode() : JSON.readTree(raw);
+    } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+      json(exchange, 400, JSON.createObjectNode().put("error", "invalid JSON body"));
+      return;
+    }
+    String targetKind = body.path("targetKind").asText("all");
+    String sessionId = body.path("sessionId").isTextual() ? body.path("sessionId").asText() : null;
+    String accountId =
+        body.path("accountId").isTextual() && !body.path("accountId").asText().isBlank()
+            ? body.path("accountId").asText()
+            : currentAccountId;
+    Integer days = body.hasNonNull("days") ? body.path("days").asInt() : null;
+    String since = body.path("since").isTextual() ? body.path("since").asText() : null;
+    int limit = body.path("limit").asInt(50);
+
+    PromptCoachAnalyzer.Request req =
+        new PromptCoachAnalyzer.Request(targetKind, sessionId, accountId, days, since, limit);
+    ObjectNode analysis = PromptCoachAnalyzer.analyze(store, home, req, UiServer::inTimeOrder);
+    json(exchange, 200, analysis);
+  }
+
+  /** Keeps an SSE stream open for live updates until the client disconnects or the server closes. */
+  private void events(HttpExchange exchange) throws IOException {
+    exchange.getResponseHeaders().set("Content-Type", "text/event-stream; charset=utf-8");
+    exchange.getResponseHeaders().set("Cache-Control", "no-cache");
+    exchange.getResponseHeaders().set("Connection", "keep-alive");
+    exchange.sendResponseHeaders(200, 0);
+    OutputStream out = exchange.getResponseBody();
+    eventSubscribers.add(out);
+    try {
+      synchronized (out) {
+        out.write(": connected\n\n".getBytes(StandardCharsets.UTF_8));
+        out.flush();
+      }
+      while (!closed && eventSubscribers.contains(out)) {
+        try {
+          Thread.sleep(15_000);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          break;
+        }
+        if (closed) {
+          break;
+        }
+        synchronized (out) {
+          out.write(": ping\n\n".getBytes(StandardCharsets.UTF_8));
+          out.flush();
+        }
+      }
+    } catch (IOException ignored) {
+      // Client disconnected.
+    } finally {
+      eventSubscribers.remove(out);
+    }
   }
 
   // ---- the API --------------------------------------------------------------------------------
 
   private void api(HttpExchange exchange, String path, Map<String, String> query) throws IOException {
     String[] parts = Arrays.stream(path.split("/")).map(UiServer::decode).toArray(String[]::new);
-    if (path.equals("accounts")) {
+    if (path.equals("health")) {
+      json(exchange, 200, health());
+    } else if (path.equals("config")) {
+      json(exchange, 200, readConfig());
+    } else if (path.equals("network/summary")) {
+      json(exchange, 200, networkSummary(query.getOrDefault("account", currentAccountId), number(query, "days", 30, 3650)));
+    } else if (path.equals("usage/by-skill")) {
+      boolean includeInferred = !"0".equals(query.get("inferred"));
+      json(
+          exchange,
+          200,
+          SkillUsage.aggregate(
+              store,
+              query.getOrDefault("account", currentAccountId),
+              number(query, "days", 30, 3650),
+              includeInferred,
+              MAX_SESSIONS,
+              UiServer::inTimeOrder));
+    } else if (path.equals("accounts")) {
       json(exchange, 200, accounts());
     } else if (path.equals("status")) {
       json(exchange, 200, status());
@@ -330,6 +1097,115 @@ public final class UiServer implements AutoCloseable {
     } catch (NumberFormatException e) {
       return otherwise;
     }
+  }
+
+  private ObjectNode readConfig() throws IOException {
+    ObjectNode node = JSON.createObjectNode();
+    node.put("recordThinking", true);
+    node.put("redact", true);
+    node.putArray("exclude");
+    node.putArray("localMcpServers");
+    if (home != null && Files.isRegularFile(home.resolve("config.json"))) {
+      try {
+        JsonNode parsed = JSON.readTree(Files.readString(home.resolve("config.json")));
+        if (parsed != null && parsed.isObject()) {
+          node.put("recordThinking", parsed.path("recordThinking").asBoolean(true));
+          node.put("redact", parsed.path("redact").asBoolean(true));
+          if (parsed.path("exclude").isArray()) {
+            node.set("exclude", parsed.path("exclude"));
+          }
+          if (parsed.path("localMcpServers").isArray()) {
+            node.set("localMcpServers", parsed.path("localMcpServers"));
+          }
+        }
+      } catch (com.fasterxml.jackson.core.JsonProcessingException ignored) {
+        // Return defaults when unreadable.
+      }
+    }
+    return node;
+  }
+
+  /** Cross-session outbound destination audit across recent sessions for one account. */
+  private ObjectNode networkSummary(String accountId, int days) {
+    ObjectNode node = JSON.createObjectNode();
+    node.put("calls", 0);
+    node.put("sessionsScanned", 0);
+    ObjectNode categoriesNode = node.putObject("categories");
+    ArrayNode hostsArray = node.putArray("hosts");
+    if (accountId == null || accountId.isBlank()) {
+      return node;
+    }
+    long cutoffMs = days <= 0 ? 0L : System.currentTimeMillis() - (long) days * 86_400_000L;
+    Set<String> localMcp = localMcpServers();
+    Map<String, ObjectNode> hosts = new java.util.LinkedHashMap<>();
+    Map<String, Set<String>> hostSessions = new HashMap<>();
+    Map<String, Integer> categories = new java.util.TreeMap<>();
+    int totalCalls = 0;
+    int scanned = 0;
+
+    for (SessionRecord session : store.sessions(accountId, MAX_SESSIONS)) {
+      long lastActivity = session.endedAt() != null ? session.endedAt() : session.startedAt();
+      if (cutoffMs > 0 && lastActivity < cutoffMs) {
+        continue;
+      }
+      scanned++;
+      List<MessageRecord> all = store.messages(session.sessionId());
+      Map<String, long[]> came = new HashMap<>();
+      for (MessageRecord m : all) {
+        if (m.kind().equals("tool_result") && m.toolUseId() != null) {
+          came.put(m.toolUseId(), new long[] {m.contentBytes(), "error".equals(m.subtype()) ? 1 : 0});
+        }
+      }
+      for (MessageRecord m : all) {
+        if (!m.kind().equals("tool_use")) {
+          continue;
+        }
+        Optional<NetworkUse.Use> use = networkUse(m, localMcp);
+        if (use.isEmpty()) {
+          continue;
+        }
+        totalCalls++;
+        categories.merge(use.get().category(), 1, Integer::sum);
+        long[] back = came.getOrDefault(m.toolUseId(), new long[2]);
+        for (String host : use.get().hosts()) {
+          ObjectNode row =
+              hosts.computeIfAbsent(host, h -> JSON.createObjectNode().put("host", h).put("category", use.get().category()));
+          row.put("calls", row.path("calls").asLong() + 1);
+          row.put("sentBytes", row.path("sentBytes").asLong() + m.contentBytes());
+          row.put("receivedBytes", row.path("receivedBytes").asLong() + back[0]);
+          row.put("errors", row.path("errors").asLong() + back[1]);
+          if (m.ts() != null) {
+            row.put("lastAt", Math.max(row.path("lastAt").asLong(), m.ts()));
+          }
+          hostSessions.computeIfAbsent(host, h -> new java.util.LinkedHashSet<>()).add(session.sessionId());
+        }
+      }
+    }
+    node.put("calls", totalCalls);
+    node.put("sessionsScanned", scanned);
+    categories.forEach(categoriesNode::put);
+    List<ObjectNode> rows = new java.util.ArrayList<>(hosts.values());
+    for (ObjectNode row : rows) {
+      Set<String> sids = hostSessions.getOrDefault(row.path("host").asText(), Set.of());
+      row.put("sessionCount", sids.size());
+      ArrayNode sidArr = row.putArray("sessionIds");
+      sids.stream().limit(20).forEach(sidArr::add);
+    }
+    rows.sort(java.util.Comparator.comparingLong((ObjectNode r) -> r.path("calls").asLong()).reversed());
+    hostsArray.addAll(rows);
+    return node;
+  }
+
+  private ObjectNode health() {
+    Runtime runtime = Runtime.getRuntime();
+    ObjectNode node = JSON.createObjectNode();
+    node.put("status", "ok");
+    node.put("pid", ProcessHandle.current().pid());
+    node.put("uptimeMs", Math.max(0, System.currentTimeMillis() - startedAtMs));
+    node.put("heapUsedBytes", runtime.totalMemory() - runtime.freeMemory());
+    node.put("heapMaxBytes", runtime.maxMemory());
+    node.put("protocolVersion", 1);
+    return node;
   }
 
   private ObjectNode accounts() {

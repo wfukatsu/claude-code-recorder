@@ -1,6 +1,7 @@
 name: release
 
-# Pushing a tag v<version> builds the package and attaches it to a GitHub release:
+# Pushing a tag v<version> builds the npm package AND macOS native app (arm64 + x86_64)
+# and attaches all artifacts to a GitHub release:
 #   npm version <patch|minor|major> && git push --follow-tags
 on:
   push:
@@ -10,7 +11,7 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  release-npm:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -29,7 +30,75 @@ jobs:
       - run: npm test
       # The tarball carries the built engine: installing it needs Node and a Java runtime, no JDK.
       - run: npm pack
-      - name: Publish the tarball as a release
+      - name: Create GitHub release with npm tarball
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" claude-code-recorder-*.tgz --title "$GITHUB_REF_NAME" --generate-notes
+
+  release-macos:
+    needs: release-npm
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x86_64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build engine JAR
+        run: npm run build
+      - name: Run Swift tests
+        run: swift test --package-path macos
+      - name: Build CCRec.app (${{ matrix.arch }})
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          macos/Scripts/build-app.sh --arch "${{ matrix.arch }}" --version "$VERSION" --out macos/dist
+      - name: Sign and notarize (when Developer ID secrets are configured)
+        if: env.MACOS_CERT_P12 != '' && env.CODESIGN_IDENTITY != ''
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          CODESIGN_IDENTITY: ${{ secrets.CODESIGN_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/ccrec-signing.keychain-db"
+          KEYCHAIN_PASS="$(uuidgen)"
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN"
+          echo "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -P "$MACOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -k "$KEYCHAIN_PASS" "$KEYCHAIN"
+          macos/Scripts/sign-and-notarize.sh macos/dist/CCRec.app
+      - name: Package DMG and ZIP (${{ matrix.arch }})
+        env:
+          CODESIGN_IDENTITY: ${{ secrets.CODESIGN_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          macos/Scripts/create-dmg.sh \
+            --app macos/dist/CCRec.app \
+            --arch "${{ matrix.arch }}" \
+            --version "$VERSION" \
+            --out macos/dist/artifacts
+      - name: Upload macOS artifacts to GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" macos/dist/artifacts/CCRec-* --clobber

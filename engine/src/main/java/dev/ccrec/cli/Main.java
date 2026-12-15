@@ -128,11 +128,14 @@ public final class Main {
       case "summary" -> main.summary();
       case "export" -> main.export();
       case "ui" -> main.ui();
+      case "daemon" -> main.daemon();
       default -> throw new UsageException("unknown command: " + args[0]);
     };
   }
 
   // ---- write commands -------------------------------------------------------------------------
+
+  private record IngestRun(int ingested, int failed, String lastAccountId) {}
 
   /**
    * Ingests what the hooks queued under {@code spool/}: every session, or with {@code --session} that
@@ -145,7 +148,6 @@ public final class Main {
       return 0;
     }
     String only = options.get("session");
-    int failed = 0;
     try (FileChannel lockChannel = openLock();
         FileLock lock = acquire(lockChannel)) {
       if (lock == null) {
@@ -153,31 +155,49 @@ public final class Main {
         return 0;
       }
       try (RecordStore store = openStoreForWriting()) {
-        try (DirectoryStream<Path> entries = Files.newDirectoryStream(spool, "*.json")) {
-          for (Path entry : entries) {
-            // One entry that cannot be ingested must not keep the sessions after it from being recorded.
-            try {
-              ingestQueued(store, entry, only);
-            } catch (JsonProcessingException | UsageException e) {
-              // It will never read any better: set it aside rather than fail on it at every hook.
-              failed++;
-              printError(entry.getFileName() + " is malformed, set aside as .bad", e);
-              Files.move(
-                  entry,
-                  entry.resolveSibling(entry.getFileName() + ".bad"),
-                  StandardCopyOption.REPLACE_EXISTING);
-            } catch (IOException | RuntimeException e) {
-              failed++;
-              printError(entry.getFileName() + " stays queued", e);
-            }
+        IngestRun result = ingestWithOpenStore(store, only);
+        String cacheAccount = result.lastAccountId() != null ? result.lastAccountId() : currentAccountOrNull();
+        SummaryCache.write(home, store, cacheAccount);
+        return result.failed() == 0 ? 0 : 1;
+      }
+    }
+  }
+
+  private IngestRun ingestWithOpenStore(RecordStore store, String only) throws IOException {
+    Path spool = home.resolve("spool");
+    if (!Files.isDirectory(spool)) {
+      return new IngestRun(0, 0, null);
+    }
+    int ingested = 0;
+    int failed = 0;
+    String lastAccountId = null;
+    try (DirectoryStream<Path> entries = Files.newDirectoryStream(spool, "*.json")) {
+      for (Path entry : entries) {
+        // One entry that cannot be ingested must not keep the sessions after it from being recorded.
+        try {
+          String recordedAccount = ingestQueued(store, entry, only);
+          if (recordedAccount != null) {
+            ingested++;
+            lastAccountId = recordedAccount;
           }
+        } catch (JsonProcessingException | UsageException e) {
+          // It will never read any better: set it aside rather than fail on it at every hook.
+          failed++;
+          printError(entry.getFileName() + " is malformed, set aside as .bad", e);
+          Files.move(
+              entry,
+              entry.resolveSibling(entry.getFileName() + ".bad"),
+              StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException | RuntimeException e) {
+          failed++;
+          printError(entry.getFileName() + " stays queued", e);
         }
       }
     }
-    return failed == 0 ? 0 : 1;
+    return new IngestRun(ingested, failed, lastAccountId);
   }
 
-  private void ingestQueued(RecordStore store, Path entry, String only) throws IOException {
+  private String ingestQueued(RecordStore store, Path entry, String only) throws IOException {
     // Taken before the entry is read: an event the hook queues from here on is still waiting afterwards.
     Instant started = Instant.now();
     JsonNode queued = JSON.readTree(Files.readString(entry));
@@ -192,7 +212,7 @@ public final class Main {
         Files.deleteIfExists(entry);
         Files.deleteIfExists(done);
       }
-      return;
+      return null;
     }
     Path transcript = Path.of(queued.path("transcript_path").asText(""));
     if (!Files.isRegularFile(transcript)) {
@@ -202,24 +222,25 @@ public final class Main {
         out.printf("%s  ended without a transcript: nothing to record%n", sessionId);
         Files.deleteIfExists(entry);
         Files.deleteIfExists(done);
-        return;
+        return null;
       }
       if (!SpoolQueue.waiting(queued, done)) {
         // A session that has only started may have no transcript yet.
-        return;
+        return null;
       }
       if (Files.getLastModifiedTime(entry).toInstant().isBefore(started.minus(QUEUE_RETENTION))) {
         out.printf("%s  dropped from the queue: its transcript %s never appeared%n", sessionId, transcript);
         Files.deleteIfExists(entry);
         Files.deleteIfExists(done);
-        return;
+        return null;
       }
       // Asked for and not there: it stays waiting, where `ccrec doctor` shows it, rather than pass
       // for recorded.
       throw new NoSuchFileException(transcript.toString(), null, "the transcript to record is not there");
     }
+    Account acc = account(queued.path("account"));
     Ingester ingester = ingester(store, queued.path("host_id").asText("unknown-host"));
-    report(ingester.ingestSession(transcript, sessionId, account(queued.path("account"))));
+    report(ingester.ingestSession(transcript, sessionId, acc));
     if (queued.path("ended").asBoolean(false)) {
       Files.deleteIfExists(entry);
       Files.deleteIfExists(done);
@@ -228,6 +249,7 @@ public final class Main {
       // time is written into it: a file system may keep modification times to the second only.
       Files.writeString(done, started.toString());
     }
+    return acc.accountId();
   }
 
   /** Ingests transcript files or directories directly, under the caller's identity. */
@@ -272,6 +294,7 @@ public final class Main {
             printError(transcript + " was not imported", e);
           }
         }
+        SummaryCache.write(home, store, account.accountId());
       }
     }
     return failed == 0 ? 0 : 1;
@@ -380,6 +403,7 @@ public final class Main {
           int gone = sessionIds.size() - missing;
           out.printf("deleted %d session%s  records=%d  contents=%d%n", gone, gone == 1 ? "" : "s", records, contents);
         }
+        SummaryCache.write(home, store, accountId);
       }
     }
     return missing == 0 ? 0 : 1;
@@ -829,6 +853,160 @@ public final class Main {
       }
     }
     return 0;
+  }
+
+  /**
+   * Runs the local API daemon for the native macOS app: binds an ephemeral loopback port, prints a
+   * single JSON handshake line to stdout, writes {@code <home>/run/daemon.json} (0600) for hook
+   * notifications, and exits cleanly when stdin closes (parent process exited) or on SIGTERM.
+   */
+  private int daemon() throws IOException {
+    int port = number("port", "0");
+    byte[] random = new byte[24];
+    new java.security.SecureRandom().nextBytes(random);
+    String token = java.util.HexFormat.of().formatHex(random);
+    String accountId = currentAccountOrNull();
+    Path daemonFile = home.resolve("run").resolve("daemon.json");
+    try (RecordStore store = openStore()) {
+      String launcher = System.getenv("CCREC_UI_INFO");
+      ObjectNode info =
+          launcher == null || launcher.isBlank() ? JSON.createObjectNode() : (ObjectNode) JSON.readTree(launcher);
+      if (System.getenv("CCREC_IDENTITY_JSON") != null) {
+        info.put("hostId", text(identity(), "host_id"));
+      }
+      UiServer.IngestHandler ingestHandler =
+          sessionId -> {
+            try (FileChannel lockChannel = openLock();
+                FileLock lock = IngestLock.acquire(lockChannel, 10_000)) {
+              if (lock == null) {
+                SpoolQueue.Status queue = SpoolQueue.of(home.resolve("spool"));
+                return new UiServer.IngestResult(0, 0, queue.waiting());
+              }
+              store.buildUsageIfMissing();
+              IngestRun run = ingestWithOpenStore(store, sessionId);
+              String cacheAccount = run.lastAccountId() != null ? run.lastAccountId() : accountId;
+              SummaryCache.write(home, store, cacheAccount);
+              SpoolQueue.Status queue = SpoolQueue.of(home.resolve("spool"));
+              return new UiServer.IngestResult(run.ingested(), run.failed(), queue.waiting());
+            }
+          };
+      UiServer.ImportHandler importHandler =
+          paths -> importPathsWithOpenStore(store, paths);
+      UiServer server;
+      try {
+        server = new UiServer(store, accountId, port, token, home, config, info, ingestHandler, importHandler);
+      } catch (java.net.BindException e) {
+        throw new UsageException("port " + port + " is in use; choose another with --port");
+      }
+      java.util.concurrent.CountDownLatch stop = new java.util.concurrent.CountDownLatch(1);
+      Thread stdinWatcher =
+          new Thread(
+              () -> {
+                try {
+                  while (System.in.read() != -1) {
+                    // Parent keeps stdin open until it wants the daemon to exit.
+                  }
+                } catch (IOException ignored) {
+                  // Stream closed.
+                } finally {
+                  stop.countDown();
+                }
+              },
+              "ccrec-daemon-stdin");
+      stdinWatcher.setDaemon(true);
+      Thread shutdownHook = new Thread(stop::countDown, "ccrec-daemon-shutdown");
+      Runtime.getRuntime().addShutdownHook(shutdownHook);
+      try (server) {
+        server.start();
+        ObjectNode handshake = JSON.createObjectNode();
+        handshake.put("port", server.port());
+        handshake.put("token", token);
+        handshake.put("pid", ProcessHandle.current().pid());
+        handshake.put("protocolVersion", 1);
+        SummaryCache.writeOwnerOnlyAtomic(daemonFile, JSON.writeValueAsBytes(handshake));
+        SummaryCache.write(home, store, accountId);
+        out.println(JSON.writeValueAsString(handshake));
+        out.flush();
+        stdinWatcher.start();
+        stop.await();
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      } finally {
+        try {
+          Files.deleteIfExists(daemonFile);
+        } catch (IOException ignored) {
+          // Best-effort cleanup.
+        }
+        try {
+          Runtime.getRuntime().removeShutdownHook(shutdownHook);
+        } catch (IllegalStateException ignored) {
+          // JVM is already shutting down.
+        }
+      }
+    }
+    return 0;
+  }
+
+  private String currentAccountOrNull() throws IOException {
+    return System.getenv("CCREC_IDENTITY_JSON") == null ? null : account(identity().path("account")).accountId();
+  }
+
+  /** Imports transcript files or directories (including nested project dirs under ~/.claude/projects). */
+  private UiServer.ImportResult importPathsWithOpenStore(RecordStore store, List<String> rawPaths) throws IOException {
+    List<Path> transcripts = new ArrayList<>();
+    List<String> errors = new ArrayList<>();
+    for (String raw : rawPaths) {
+      Path path = Path.of(raw);
+      if (Files.isRegularFile(path) && raw.endsWith(".jsonl")) {
+        transcripts.add(path);
+      } else if (Files.isDirectory(path)) {
+        try (var stream = Files.walk(path, 2)) {
+          stream
+              .filter(Files::isRegularFile)
+              .filter(p -> p.getFileName().toString().endsWith(".jsonl"))
+              .filter(p -> !p.getParent().getFileName().toString().equals("subagents"))
+              .forEach(transcripts::add);
+        }
+      } else {
+        errors.add("not found: " + raw);
+      }
+    }
+    int imported = 0;
+    int skipped = 0;
+    int failed = errors.size();
+    JsonNode idNode = identity();
+    Account acc = account(idNode.path("account"));
+    String hostId = idNode.path("host_id").asText("unknown-host");
+    try (FileChannel lockChannel = openLock();
+        FileLock lock = IngestLock.acquire(lockChannel, 15_000)) {
+      if (lock == null) {
+        errors.add("another ccrec process is writing; try again");
+        return new UiServer.ImportResult(0, 0, Math.max(1, failed), errors);
+      }
+      store.buildUsageIfMissing();
+      Ingester ingester = ingester(store, hostId);
+      for (Path transcript : transcripts) {
+        try {
+          if (optedOut(transcript)) {
+            skipped++;
+            continue;
+          }
+          String name = transcript.getFileName().toString();
+          String sessionId = Account.keySafe(name.substring(0, name.length() - ".jsonl".length()));
+          Ingester.Summary summary = ingester.ingestSession(transcript, sessionId, acc);
+          if (summary.messages() > 0 || summary.lines() > 0) {
+            imported++;
+          } else {
+            skipped++;
+          }
+        } catch (IOException | RuntimeException e) {
+          failed++;
+          errors.add(transcript.getFileName() + ": " + e.getMessage());
+        }
+      }
+      SummaryCache.write(home, store, acc.accountId());
+    }
+    return new UiServer.ImportResult(imported, skipped, failed, errors);
   }
 
   // ---- plumbing -------------------------------------------------------------------------------

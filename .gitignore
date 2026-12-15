@@ -3,3 +3,7 @@ lib/
 engine/build/
 engine/.gradle/
 *.tgz
+macos/.build/
+macos/.swiftpm/
+macos/dist/
+.DS_Store

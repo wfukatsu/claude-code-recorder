@@ -444,4 +444,321 @@ class UiServerTest {
       assertEquals(404, get(server, "/api/sessions/nope/export.md", true).statusCode());
     }
   }
+
+  @Test
+  void bearerTokenAuthenticatesHealthIngestAndDeleteForNativeApp(@TempDir Path dir) throws Exception {
+    Path home = Files.createDirectories(dir.resolve("home"));
+    Files.createDirectories(home.resolve("spool"));
+    java.util.concurrent.atomic.AtomicReference<String> lastRequested = new java.util.concurrent.atomic.AtomicReference<>();
+    UiServer.IngestHandler handler =
+        sessionId -> {
+          lastRequested.set(sessionId);
+          return new UiServer.IngestResult(1, 0, 0);
+        };
+    try (RecordStore store = store(dir);
+        UiServer server =
+            new UiServer(store, "acct-alice", 0, TOKEN, home, null, JSON.createObjectNode(), handler)) {
+      server.start();
+
+      // Wrong bearer token is rejected.
+      HttpRequest bad =
+          HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.port() + "/api/health"))
+              .header("Authorization", "Bearer " + "f".repeat(32))
+              .build();
+      assertEquals(401, client.send(bad, HttpResponse.BodyHandlers.ofString()).statusCode());
+
+      // Valid bearer token accesses health without any cookie.
+      HttpRequest healthReq =
+          HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.port() + "/api/health"))
+              .header("Authorization", "Bearer " + TOKEN)
+              .build();
+      HttpResponse<String> healthResp = client.send(healthReq, HttpResponse.BodyHandlers.ofString());
+      assertEquals(200, healthResp.statusCode());
+      JsonNode health = JSON.readTree(healthResp.body());
+      assertEquals("ok", health.path("status").asText());
+      assertEquals(1, health.path("protocolVersion").asInt());
+      assertTrue(health.path("pid").asLong() > 0);
+
+      // POST /api/ingest triggers handler with sessionId.
+      HttpRequest ingestReq =
+          HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.port() + "/api/ingest"))
+              .header("Authorization", "Bearer " + TOKEN)
+              .header("Content-Type", "application/json")
+              .POST(HttpRequest.BodyPublishers.ofString("{\"sessionId\":\"sess-42\"}"))
+              .build();
+      HttpResponse<String> ingestResp = client.send(ingestReq, HttpResponse.BodyHandlers.ofString());
+      assertEquals(200, ingestResp.statusCode(), ingestResp.body());
+      assertEquals("sess-42", lastRequested.get());
+      assertEquals(1, JSON.readTree(ingestResp.body()).path("ingested").asInt());
+
+      // POST /api/sessions/delete works with Bearer auth and refreshes summary-cache.json.
+      HttpRequest deleteReq =
+          HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.port() + "/api/sessions/delete"))
+              .header("Authorization", "Bearer " + TOKEN)
+              .header("Content-Type", "application/json")
+              .POST(HttpRequest.BodyPublishers.ofString("{\"sessionIds\":[\"" + SESSION + "\"]}"))
+              .build();
+      HttpResponse<String> deleteResp = client.send(deleteReq, HttpResponse.BodyHandlers.ofString());
+      assertEquals(200, deleteResp.statusCode(), deleteResp.body());
+      assertTrue(Files.isRegularFile(dev.ccrec.cli.SummaryCache.file(home)));
+    }
+  }
+
+  @Test
+  void nativeAppEndpointsSupportConfigNetworkSummaryDeleteByAgeVacuumAndSse(@TempDir Path dir) throws Exception {
+    Path home = Files.createDirectories(dir.resolve("home"));
+    Files.createDirectories(home.resolve("spool"));
+    Path dbConfig = home.resolve("database.properties");
+    Path sqlite = dir.resolve("test.sqlite3");
+    Files.writeString(
+        dbConfig,
+        "scalar.db.storage=jdbc\nscalar.db.contact_points=jdbc:sqlite:" + sqlite + "?busy_timeout=10000\n"
+            + "scalar.db.username=\nscalar.db.password=\nscalar.db.transaction_manager=consensus-commit\n");
+
+    UiServer.ImportHandler importHandler = paths -> new UiServer.ImportResult(paths.size(), 0, 0, List.of());
+
+    try (RecordStore store = store(dir);
+        UiServer server =
+            new UiServer(store, "acct-alice", 0, TOKEN, home, dbConfig, JSON.createObjectNode(), null, importHandler)) {
+      server.start();
+
+      // GET / PUT /api/config
+      HttpRequest putCfg =
+          HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.port() + "/api/config"))
+              .header("Authorization", "Bearer " + TOKEN)
+              .header("Content-Type", "application/json")
+              .PUT(
+                  HttpRequest.BodyPublishers.ofString(
+                      "{\"recordThinking\":false,\"redact\":true,\"exclude\":[\"context/hook_success\"],\"localMcpServers\":[\"serena\"]}"))
+              .build();
+      HttpResponse<String> putResp = client.send(putCfg, HttpResponse.BodyHandlers.ofString());
+      assertEquals(200, putResp.statusCode(), putResp.body());
+
+      HttpRequest getCfg =
+          HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.port() + "/api/config"))
+              .header("Authorization", "Bearer " + TOKEN)
+              .build();
+      JsonNode cfg = JSON.readTree(client.send(getCfg, HttpResponse.BodyHandlers.ofString()).body());
+      assertFalse(cfg.path("recordThinking").asBoolean());
+      assertEquals("context/hook_success", cfg.path("exclude").get(0).asText());
+      assertEquals("serena", cfg.path("localMcpServers").get(0).asText());
+
+      // POST /api/import
+      HttpRequest impReq =
+          HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.port() + "/api/import"))
+              .header("Authorization", "Bearer " + TOKEN)
+              .header("Content-Type", "application/json")
+              .POST(HttpRequest.BodyPublishers.ofString("{\"paths\":[\"/tmp/a.jsonl\"]}"))
+              .build();
+      JsonNode imp = JSON.readTree(client.send(impReq, HttpResponse.BodyHandlers.ofString()).body());
+      assertEquals(1, imp.path("imported").asInt());
+
+      // GET /api/network/summary
+      HttpRequest netReq =
+          HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.port() + "/api/network/summary?days=0"))
+              .header("Authorization", "Bearer " + TOKEN)
+              .build();
+      JsonNode net = JSON.readTree(client.send(netReq, HttpResponse.BodyHandlers.ofString()).body());
+      assertEquals(1, net.path("sessionsScanned").asInt());
+
+      // POST /api/sessions/delete-by-age (dryRun then delete)
+      HttpRequest dryReq =
+          HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.port() + "/api/sessions/delete-by-age"))
+              .header("Authorization", "Bearer " + TOKEN)
+              .header("Content-Type", "application/json")
+              .POST(HttpRequest.BodyPublishers.ofString("{\"before\":\"2026-10-10\",\"dryRun\":true}"))
+              .build();
+      JsonNode dry = JSON.readTree(client.send(dryReq, HttpResponse.BodyHandlers.ofString()).body());
+      assertEquals(1, dry.path("count").asInt());
+      assertEquals(0, dry.path("deletedSessions").asInt());
+
+      HttpRequest delReq =
+          HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.port() + "/api/sessions/delete-by-age"))
+              .header("Authorization", "Bearer " + TOKEN)
+              .header("Content-Type", "application/json")
+              .POST(HttpRequest.BodyPublishers.ofString("{\"before\":\"2026-10-10\",\"dryRun\":false}"))
+              .build();
+      JsonNode del = JSON.readTree(client.send(delReq, HttpResponse.BodyHandlers.ofString()).body());
+      assertEquals(1, del.path("deletedSessions").asInt());
+
+      // POST /api/maintenance/vacuum
+      HttpRequest vacReq =
+          HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.port() + "/api/maintenance/vacuum"))
+              .header("Authorization", "Bearer " + TOKEN)
+              .POST(HttpRequest.BodyPublishers.noBody())
+              .build();
+      HttpResponse<String> vacResp = client.send(vacReq, HttpResponse.BodyHandlers.ofString());
+      assertEquals(200, vacResp.statusCode(), vacResp.body());
+      assertTrue(JSON.readTree(vacResp.body()).path("beforeBytes").asLong() > 0);
+    }
+  }
+
+  @Test
+  void databasePurgeSupportsDateRangeProjectFilterAllAccountsAndVacuum(@TempDir Path dir) throws Exception {
+    Path home = Files.createDirectories(dir.resolve("home"));
+    Files.createDirectories(home.resolve("spool"));
+    Path dbConfig = home.resolve("database.properties");
+    Path sqlite = dir.resolve("test.sqlite3");
+    Files.writeString(
+        dbConfig,
+        "scalar.db.storage=jdbc\nscalar.db.contact_points=jdbc:sqlite:" + sqlite + "?busy_timeout=10000\n"
+            + "scalar.db.username=\nscalar.db.password=\nscalar.db.transaction_manager=consensus-commit\n");
+
+    try (RecordStore store = store(dir);
+        UiServer server =
+            new UiServer(store, "acct-alice", 0, TOKEN, home, dbConfig, JSON.createObjectNode())) {
+      server.start();
+
+      // Invalid date range (from > to) returns 400.
+      HttpRequest badRange =
+          HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.port() + "/api/database/purge"))
+              .header("Authorization", "Bearer " + TOKEN)
+              .header("Content-Type", "application/json")
+              .POST(HttpRequest.BodyPublishers.ofString("{\"scope\":\"date_range\",\"from\":\"2026-10-10\",\"to\":\"2026-10-05\",\"dryRun\":true}"))
+              .build();
+      assertEquals(400, client.send(badRange, HttpResponse.BodyHandlers.ofString()).statusCode());
+
+      // Date range + project filter preview matches Alice's 2026-10-07 session in /work/app only.
+      HttpRequest rangePreview =
+          HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.port() + "/api/database/purge"))
+              .header("Authorization", "Bearer " + TOKEN)
+              .header("Content-Type", "application/json")
+              .POST(
+                  HttpRequest.BodyPublishers.ofString(
+                      "{\"scope\":\"date_range\",\"from\":\"2026-10-07\",\"to\":\"2026-10-07\",\"accountId\":\"*\",\"projectPath\":\"/work/app\",\"dryRun\":true}"))
+              .build();
+      JsonNode preview = JSON.readTree(client.send(rangePreview, HttpResponse.BodyHandlers.ofString()).body());
+      assertEquals(1, preview.path("matchedSessions").asInt());
+      assertEquals(SESSION, preview.path("sessions").get(0).path("sessionId").asText());
+      assertEquals(0, preview.path("deletedSessions").asInt());
+
+      // All-accounts full purge with vacuum deletes both Alice and Bob's sessions and runs VACUUM.
+      HttpRequest fullPurge =
+          HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.port() + "/api/database/purge"))
+              .header("Authorization", "Bearer " + TOKEN)
+              .header("Content-Type", "application/json")
+              .POST(HttpRequest.BodyPublishers.ofString("{\"scope\":\"all\",\"accountId\":\"*\",\"vacuum\":true,\"dryRun\":false}"))
+              .build();
+      HttpResponse<String> purgeResp = client.send(fullPurge, HttpResponse.BodyHandlers.ofString());
+      assertEquals(200, purgeResp.statusCode(), purgeResp.body());
+      JsonNode purged = JSON.readTree(purgeResp.body());
+      assertEquals(2, purged.path("deletedSessions").asInt());
+      assertTrue(purged.path("vacuumed").asBoolean());
+      assertEquals(0, json(server, "/api/sessions?account=acct-alice").size());
+      assertEquals(0, json(server, "/api/sessions?account=acct-bob").size());
+    }
+  }
+
+  @Test
+  void usageBySkillCombinesExplicitAttributionAndInferredTurnUsage(@TempDir Path dir) throws Exception {
+    String sid = "55555555-2222-3333-4444-555555555555";
+    try (RecordStore store = store(dir)) {
+      Path transcript = dir.resolve(sid + ".jsonl");
+      Files.writeString(
+          transcript,
+          String.join(
+                  "\n",
+                  // Turn 1: explicit attributionSkill on assistant message
+                  "{\"type\":\"user\",\"timestamp\":\"2026-10-08T01:00:00.000Z\",\"promptSource\":\"typed\","
+                      + "\"message\":{\"role\":\"user\",\"content\":\"review my prompts\"}}",
+                  "{\"type\":\"assistant\",\"timestamp\":\"2026-10-08T01:00:05.000Z\",\"attributionSkill\":\"prompt-coach\","
+                      + "\"message\":{\"id\":\"m-exp\",\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":1000,\"output_tokens\":2000},"
+                      + "\"content\":[{\"type\":\"text\",\"text\":\"done\"}]}}",
+                  // Turn 2: inferred via Skill tool_use (no attributionSkill on follow-up message)
+                  "{\"type\":\"user\",\"timestamp\":\"2026-10-08T01:01:00.000Z\",\"promptSource\":\"typed\","
+                      + "\"message\":{\"role\":\"user\",\"content\":\"design a page\"}}",
+                  "{\"type\":\"assistant\",\"timestamp\":\"2026-10-08T01:01:02.000Z\","
+                      + "\"message\":{\"id\":\"m-call\",\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":500,\"output_tokens\":300},"
+                      + "\"content\":[{\"type\":\"tool_use\",\"id\":\"sk1\",\"name\":\"Skill\",\"input\":{\"skill\":\"hallmark\"}}]}}",
+                  "{\"type\":\"user\",\"timestamp\":\"2026-10-08T01:01:03.000Z\",\"message\":{\"role\":\"user\",\"content\":["
+                      + "{\"type\":\"tool_result\",\"tool_use_id\":\"sk1\",\"content\":\"loaded\"}]}}",
+                  "{\"type\":\"assistant\",\"timestamp\":\"2026-10-08T01:01:10.000Z\","
+                      + "\"message\":{\"id\":\"m-inf\",\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":2000,\"output_tokens\":4000},"
+                      + "\"content\":[{\"type\":\"text\",\"text\":\"designed\"}]}}",
+                  // Turn 3: new plain human prompt clears inferred skill -> attributed to (none)
+                  "{\"type\":\"user\",\"timestamp\":\"2026-10-08T01:02:00.000Z\",\"promptSource\":\"typed\","
+                      + "\"message\":{\"role\":\"user\",\"content\":\"unrelated question\"}}",
+                  "{\"type\":\"assistant\",\"timestamp\":\"2026-10-08T01:02:05.000Z\","
+                      + "\"message\":{\"id\":\"m-plain\",\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":100,\"output_tokens\":50},"
+                      + "\"content\":[{\"type\":\"text\",\"text\":\"answer\"}]}}")
+              + "\n");
+      new Ingester(store, Redactor.standard(), Syncer.NONE, true, "host-1")
+          .ingestSession(transcript, sid, new Account("acct-alice", null, null, "org-1", null, "env"));
+
+      try (UiServer server = new UiServer(store, "acct-alice", 0, TOKEN)) {
+        server.start();
+
+        // Hybrid mode (default inferred=1)
+        JsonNode hybrid = json(server, "/api/usage/by-skill?account=acct-alice&days=0");
+        assertTrue(hybrid.path("includeInferred").asBoolean());
+        java.util.Map<String, JsonNode> bySkill = new java.util.HashMap<>();
+        hybrid.path("skills").forEach(row -> bySkill.put(row.path("skill").asText(), row));
+
+        assertEquals(2000, bySkill.get("prompt-coach").path("outputTokens").asLong());
+        assertEquals(1, bySkill.get("prompt-coach").path("attributedMessages").asLong());
+        assertEquals(0, bySkill.get("prompt-coach").path("inferredMessages").asLong());
+        assertTrue(bySkill.get("prompt-coach").path("estCostUsd").asDouble() > 0);
+
+        assertEquals(4300, bySkill.get("hallmark").path("outputTokens").asLong());
+        assertEquals(0, bySkill.get("hallmark").path("attributedMessages").asLong());
+        assertEquals(2, bySkill.get("hallmark").path("inferredMessages").asLong());
+
+        // Turn 3 + original store(dir) session land in (none)
+        assertTrue(bySkill.get("(none)").path("outputTokens").asLong() >= 50);
+
+        // Strict mode (inferred=0): hallmark is not inferred; only prompt-coach and (none) exist
+        JsonNode strict = json(server, "/api/usage/by-skill?account=acct-alice&days=0&inferred=0");
+        assertFalse(strict.path("includeInferred").asBoolean());
+        java.util.Map<String, JsonNode> strictMap = new java.util.HashMap<>();
+        strict.path("skills").forEach(row -> strictMap.put(row.path("skill").asText(), row));
+        assertTrue(strictMap.containsKey("prompt-coach"));
+        assertFalse(strictMap.containsKey("hallmark"));
+      }
+    }
+  }
+
+  @Test
+  void coachAnalyzeCountsPromptsMasksSecretsAndFlagsPatterns(@TempDir Path dir) throws Exception {
+    Path home = Files.createDirectories(dir.resolve("home"));
+    String sid = "66666666-2222-3333-4444-555555555555";
+    try (RecordStore store = store(dir)) {
+      Path transcript = dir.resolve(sid + ".jsonl");
+      Files.writeString(
+          transcript,
+          String.join(
+                  "\n",
+                  "{\"type\":\"user\",\"timestamp\":\"2026-10-08T01:00:00.000Z\",\"promptSource\":\"typed\","
+                      + "\"message\":{\"role\":\"user\",\"content\":\"いい感じに直して。エラーが出る\"}}",
+                  "{\"type\":\"assistant\",\"timestamp\":\"2026-10-08T01:00:05.000Z\","
+                      + "\"message\":{\"id\":\"m1\",\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":100,\"output_tokens\":200},"
+                      + "\"content\":[{\"type\":\"text\",\"text\":\"申し訳ありません、私の間違いでした。\"}]}}",
+                  "{\"type\":\"user\",\"timestamp\":\"2026-10-08T01:01:00.000Z\",\"promptSource\":\"typed\","
+                      + "\"message\":{\"role\":\"user\",\"content\":\"違う、このキー ghp_abcdefghijklmnopqrstuvwxyz123456 を使って\"}}")
+              + "\n");
+      new Ingester(store, Redactor.NONE, Syncer.NONE, true, "host-1")
+          .ingestSession(transcript, sid, new Account("acct-alice", null, null, "org-1", null, "env"));
+
+      try (UiServer server = new UiServer(store, "acct-alice", 0, TOKEN, home, null, JSON.createObjectNode())) {
+        server.start();
+        HttpRequest req =
+            HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.port() + "/api/coach/analyze"))
+                .header("Authorization", "Bearer " + TOKEN)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("{\"targetKind\":\"session\",\"sessionId\":\"" + sid + "\"}"))
+                .build();
+        HttpResponse<String> resp = client.send(req, HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, resp.statusCode(), resp.body());
+        assertFalse(resp.body().contains("abcdefghijklmnopqrstuvwxyz123456"), "secret value must never appear unmasked");
+        JsonNode analysis = JSON.readTree(resp.body());
+        assertEquals(1, analysis.path("scope").path("sessionCount").asInt());
+        assertEquals(2, analysis.path("scope").path("promptProfile").path("workPrompts").asInt());
+        java.util.Set<String> types = new java.util.HashSet<>();
+        analysis.path("patterns").forEach(p -> types.add(p.path("type").asText()));
+        assertTrue(types.contains("secret-in-prompt"), types.toString());
+        assertTrue(types.contains("vague-wording"), types.toString());
+        assertTrue(types.contains("user-correction"), types.toString());
+        assertTrue(types.contains("retraction"), types.toString());
+      }
+    }
+  }
 }

@@ -374,4 +374,36 @@ class MainTest {
     assertTrue(printed(0, "export", "talk", "--out", "-", common[0], common[1], common[2], common[3]).contains("hello"));
     assertEquals(1, Main.run(new String[] {"export", "nope", "--out", out.toString(), common[0], common[1], common[2], common[3]}));
   }
+
+  @Test
+  void ingestWritesSummaryCacheAndDaemonExitsCleanlyOnStdinEof(@TempDir Path dir) throws Exception {
+    Path home = home(dir);
+    queue(home, "cached", transcript(dir, "cached"), true, Instant.now().toString());
+    assertEquals(0, Main.run(new String[] {"ingest", "--home", home.toString()}));
+
+    Path cacheFile = SummaryCache.file(home);
+    assertTrue(Files.isRegularFile(cacheFile), "summary-cache.json is written after ingest");
+    JsonNode cache = new ObjectMapper().readTree(Files.readString(cacheFile));
+    assertEquals("acct-1", cache.path("accountId").asText());
+    assertEquals(1, cache.path("recentSessions").size());
+    assertEquals("cached", cache.path("recentSessions").get(0).path("sessionId").asText());
+
+    // Run daemon with an immediately-closed stdin; it must print handshake JSON and clean up daemon.json.
+    java.io.InputStream savedIn = System.in;
+    PrintStream savedOut = System.out;
+    ByteArrayOutputStream captured = new ByteArrayOutputStream();
+    try {
+      System.setIn(new java.io.ByteArrayInputStream(new byte[0]));
+      System.setOut(new PrintStream(captured, true, StandardCharsets.UTF_8));
+      assertEquals(0, Main.run(new String[] {"daemon", "--home", home.toString()}));
+    } finally {
+      System.setIn(savedIn);
+      System.setOut(savedOut);
+    }
+    JsonNode handshake = new ObjectMapper().readTree(captured.toString(StandardCharsets.UTF_8).strip());
+    assertTrue(handshake.path("port").asInt() > 0);
+    assertEquals(48, handshake.path("token").asText().length());
+    assertEquals(1, handshake.path("protocolVersion").asInt());
+    assertFalse(Files.exists(home.resolve("run").resolve("daemon.json")), "daemon.json is cleaned up on exit");
+  }
 }
