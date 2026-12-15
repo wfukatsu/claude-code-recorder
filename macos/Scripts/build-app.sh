@@ -12,7 +12,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 ARCH="$(uname -m)"
 OUT_DIR="$ROOT_DIR/macos/dist"
-VERSION="$(node -p "require('$ROOT_DIR/package.json').version" 2>/dev/null || echo "1.4.0")"
+VERSION="$(node -p "require('$ROOT_DIR/package.json').version" 2>/dev/null || echo "1.5.0")"
 BUILD_NUMBER="${GITHUB_RUN_NUMBER:-1}"
 JMODS_DIR=""
 
@@ -34,9 +34,11 @@ RES_DIR="$CONTENTS/Resources"
 
 echo "==> Building Swift binaries ($ARCH, release)..."
 SWIFT_FLAGS=(-c release --arch "$ARCH" --package-path "$ROOT_DIR/macos")
-XCODE_PLUGINS="/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib/swift/host/plugins"
-if [[ -d "$XCODE_PLUGINS" ]]; then
-  SWIFT_FLAGS+=(-Xswiftc -plugin-path -Xswiftc "$XCODE_PLUGINS")
+if [[ "$(xcode-select -p 2>/dev/null || true)" == *CommandLineTools* ]]; then
+  XCODE_PLUGINS="/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib/swift/host/plugins"
+  if [[ -d "$XCODE_PLUGINS" ]]; then
+    SWIFT_FLAGS+=(-Xswiftc -plugin-path -Xswiftc "$XCODE_PLUGINS")
+  fi
 fi
 
 swift build "${SWIFT_FLAGS[@]}" --product CCRecApp

@@ -132,8 +132,9 @@ public actor EngineSupervisor {
         }
 
         let identity = IdentityResolver.resolve(paths: paths)
+        let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.5.0"
         let info: [String: Any] = [
-            "version": "1.4.0",
+            "version": appVersion,
             "hooksInstalled": HookInstaller.hooksInstalled(in: paths.userSettingsFile),
             "settingsPath": paths.userSettingsFile.path,
         ]

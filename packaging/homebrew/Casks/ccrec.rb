@@ -1,7 +1,7 @@
 cask "ccrec" do
   arch arm: "arm64", intel: "x86_64"
 
-  version "1.4.0"
+  version "1.5.0"
   sha256 arm:   :no_check,
          intel: :no_check
 

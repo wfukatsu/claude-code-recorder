@@ -1,7 +1,7 @@
 import CCRecCore
 import Foundation
 
-private let ccrecVersion = "1.4.0"
+private let ccrecVersion = "1.5.0"
 
 private let helpText = """
 ccrec — record Claude Code exchanges per account, through ScalarDB (macOS native CLI)
