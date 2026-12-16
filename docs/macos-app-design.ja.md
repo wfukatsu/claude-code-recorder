@@ -215,6 +215,7 @@ java [JVM options] -cp ccrec-engine.jar:~/.ccrec/drivers/* dev.ccrec.cli.Main da
 | `GET /api/extensions/usage` | 上の各項目の使用の記録と、記録にだけある項目 | 期間内の全セッションを読むため、一覧とは分けて返す。アプリは最長 300 秒待つ（`account`, `days`） |
 | `GET /api/extensions/detail` | 1 項目の詳細と本文 | 一覧にある項目の `id` だけを受け付け、パスは受け付けない |
 | `POST /api/coach/analyze` | `prompt-coach` 定量分析 JSON 生成 | Native App 内の振り返り実行用（読み取り専用・認証情報マスク済み・前回履歴比較付き） |
+| `POST /api/optimize/analyze` | 記録と Claude Code の設定を照合した、根拠と下書き付きの候補 | 読み取り専用・マスク済み。期間内の全セッションを読むため、アプリは最長 300 秒待つ。[返す内容](reference.ja.md#設定の最適化) |
 
 ### 5.3 JVM リソース最適化と稼働モード
 
@@ -320,7 +321,8 @@ java [JVM options] -cp ccrec-engine.jar:~/.ccrec/drivers/* dev.ccrec.cli.Main da
 │ ▸ DB パージ  │  - 振り返り: prompt-coach レポート & 推移               │
 │ ▸ 状態・診断  │  - DB パージ: 範囲指定と Dry-Run                        │
 │ ▸ 拡張機能   │  - 状態・診断: Doctor チェック + キュー + ライブログ      │
-│              │  - 拡張機能: 一覧テーブル ⇄ 詳細                        │
+│ ▸ 設定の最適化│  - 拡張機能: 一覧テーブル ⇄ 詳細                        │
+│              │  - 設定の最適化: setup-optimizer レポート & 下書き       │
 │ ──────────── │                                                         │
 │ アカウント ▾  │                                                         │
 │ [alice@...]  │                                                         │
@@ -362,6 +364,10 @@ java [JVM options] -cp ccrec-engine.jar:~/.ccrec/drivers/* dev.ccrec.cli.Main da
 - Claude Code の Skill、コマンド、ルール、CLAUDE.md 系、サブエージェントを、「設置」「有効」「使用」の 3 つの状態に分けて一覧表示。有効なのに使用の記録がない項目を先頭に並べる。検索、絞り込み、列での並べ替えに対応。
 - 一覧を先に表示し、使用の記録は集計が終わりしだい加える。詳細には、本文、状態の理由、使用の記録、使われたセッションを表示し、クリックでそのセッションを開く。表示だけで、変更はしない。[状態の意味](reference.ja.md#claude-code-の拡張機能)。
 
+#### ⑧ 設定の最適化
+- 対象（全体 / プロジェクト / セッション）、期間、種類を選んで実行。実行方法、API キー、モデルはプロンプト振り返りと共通。レポートと実行の記録は `setup-optimizer` スキルと同じファイル（`0600`）なので、互いの続きから実行できる。
+- Markdown のプレビューと原文表示、コピー、レポートの削除に対応。下書きは確認のうえでファイルに保存する。パスはモデルが書いたものなので、保存先は Claude Code の設定ファイルに限り、既にあるファイルは上書きしない。
+
 ### 7.4 設定ウィンドウ (`Settings` / `Cmd+,`)
 
 | タブ | 設定項目 |
@@ -385,7 +391,7 @@ java [JVM options] -cp ccrec-engine.jar:~/.ccrec/drivers/* dev.ccrec.cli.Main da
 |---|---|
 | `⌘K` | セッション検索へフォーカス |
 | `⌘F` | セッション詳細内のテキスト検索 |
-| `⌘1` – `⌘7` | サイドバー切替（セッション / 使用量 / 外部通信 / 振り返り / DB パージ / 状態・診断 / 拡張機能） |
+| `⌘1` – `⌘8` | サイドバー切替（セッション / 使用量 / 外部通信 / 振り返り / DB パージ / 状態・診断 / 拡張機能 / 設定の最適化） |
 | `⌘R` | 再読み込み / キュー確認 |
 | `⇧⌘E` | 選択中セッションを Markdown 書き出し |
 | `⌘⌫` | 選択中セッションを削除（確認付き） |
@@ -403,6 +409,7 @@ claude-code-recorder/
 ├── engine/                       # 既存 Java エンジン（daemon モード + API 拡張）
 ├── src/                          # 既存 Node.js CLI（Linux / npm 利用者向けに維持）
 ├── skills/prompt-coach/          # 既存 Claude Code スキル
+├── skills/setup-optimizer/       # 「設定の最適化」画面と対になる Claude Code スキル
 └── macos/                        # macOS ネイティブアプリプロジェクト
     ├── Package.swift             # SwiftPM (Swift 6 Strict Concurrency)
     ├── project.yml               # XcodeGen (CCRec.app バンドル生成)

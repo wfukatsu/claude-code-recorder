@@ -11,7 +11,7 @@ Records what happens in Claude Code, per account, into a database, and lets you 
 - **Where it records**: through [ScalarDB](https://scalardb.scalar-labs.com/), into SQLite on your machine at first. Replacing one configuration file points it at PostgreSQL or another database.
 - **How you look at it**: `ccrec ui` shows the sessions, the conversations and usage charts in a browser, in English or Japanese.
 - **Taking it elsewhere**: a session's conversation can be exported as a Markdown file, from the browser or with `ccrec export`.
-- **Learning from it**: the `prompt-coach` skill that comes with it has Claude read your sessions and show how to prompt it better.
+- **Learning from it**: the `prompt-coach` skill that comes with it has Claude read your sessions and show how to prompt it better. The `setup-optimizer` skill finds what your Claude Code setup is missing, and drafts it.
 
 ![A session](docs/images/en/ui-session.jpg)
 
@@ -117,6 +117,18 @@ Run it as a command, or ask Claude Code something like "review my prompts":
 Without arguments it asks first: this session (the default) or all of them, and from when — since the last review if there was one, otherwise the last 7 days. With a last review to compare with, the report says which of its findings improved, and the new suggestions come from what happened since. A **security** section comes first: credentials or confidential material put into prompts (shown masked, such as `ghp_****`), and text in tool results or pastes that tried to steer Claude (prompt injection), with what Claude did next.
 
 It reads through `ccrec` alone, changing nothing in the database. Reports and the record of each review are kept in `~/.ccrec/prompt-coach/`, readable by you only, since they quote your prompts. How it works, with an example of the report, is in the [manual](docs/manual.md#reviewing-your-prompts-with-claude).
+
+## Improving your Claude Code setup
+
+The `setup-optimizer` skill comes with the same plugin. It compares your recordings with how Claude Code is set up, and proposes what would make repeated work unnecessary: Skills, lines for `CLAUDE.md` and rules, hooks, subagents, permissions, MCP servers. Each proposal comes with the sessions it was found in, why that mechanism fits, and a draft. It changes nothing in your setup itself.
+
+```text
+/ccrec:setup-optimizer                     # asks what to look at, and from when
+/ccrec:setup-optimizer all 30d             # all your sessions, the last 30 days
+/ccrec:setup-optimizer project last hooks  # this project, since the last run, hooks only
+```
+
+Reports are kept in `~/.ccrec/setup-optimizer/`, readable by you only. `ccrec optimize` prints the analysis alone, without a model. The macOS app has a screen for it too. More is in the [manual](docs/manual.md#improving-your-claude-code-setup).
 
 ## Choosing what is not recorded
 

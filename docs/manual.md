@@ -516,6 +516,43 @@ in the stack trace instead of searching for the logs.
 
 It reads through `ccrec` alone; nothing in the database changes. Reports go to `~/.ccrec/prompt-coach/reports/` and the record of each review to `~/.ccrec/prompt-coach/runs/`, both readable by you only, since they quote your prompts. Claude does not send the report to any outside service.
 
+### Improving your Claude Code setup
+
+The skill `setup-optimizer`, in the same plugin, looks for what you do, say and refuse again and again, compares it with how Claude Code is set up on this machine, and proposes changes with drafts. It needs the version of ccrec that has `ccrec optimize`.
+
+```text
+/ccrec:setup-optimizer [target] [period] [category]
+```
+
+| Argument | Values |
+|---|---|
+| Target | `all` (all your sessions), `project` (the current one), a project's folder, or a session id |
+| Period | `last` (since the last run over the same target), `7d`, `30d`, a date (`2026-12-01`), or `whole` |
+| Category | `all` (the default), `skills`, `instructions` (`CLAUDE.md` and rules), `hooks`, `agents`, `permissions` (and MCP servers) |
+
+Without a target or a period it asks. Something has to come up 3 times, in 2 sessions or more, to be found, so 30 days show more than 7.
+
+The report has, for each proposal, the mechanism and why it fits better than the others, quotes with the session and the time, an estimate of what it saves, what there is already, and a draft. The next run over the same target and category says what became of the last proposals. The skill changes nothing in your setup. Afterwards you can ask Claude to put a proposal in place.
+
+Only what a person typed counts as a request. Prompts sent by programs, through the SDK or `claude -p`, are counted apart.
+
+To see the analysis alone, without a model:
+
+```bash
+ccrec optimize                          # all your sessions, as JSON
+ccrec optimize . --days 30              # this project, the last 30 days
+ccrec optimize --category hooks --limit 5
+```
+
+The analysis quotes your prompts, with credentials masked. Reports go to `~/.ccrec/setup-optimizer/reports/` and the record of each run to `~/.ccrec/setup-optimizer/runs/`, both readable by you only.
+
+In the macOS app, "Setup Optimizer" (`⌘8`) does the same:
+
+1. Pick the target, the period and the category, and press "Find Proposals". It uses the API key or `claude -p` chosen under Settings → API Keys, as Prompt Coach does. The analysis, with quotes from prompts and a list of your setup, goes to the model.
+2. Read the report in the preview or as raw text. "Copy" copies all of it.
+3. Under "Drafts", copy a draft, or press "Save…" to write it to its file. The app asks first. A file that exists is never written over: the draft goes beside it, with `.proposed` at the end, for you to merge. Only Claude Code's own files (in a `.claude` folder, `CLAUDE.md`, `.mcp.json`) can be saved to.
+4. "Delete…" deletes a report. The record of its run stays, for the next comparison.
+
 ## 5. Deleting recordings
 
 ### Deleting sessions by id
@@ -689,6 +726,7 @@ A recording is running at that moment. Wait a few seconds and delete again.
 | `ccrec summary <session-id> [--json]` | Sums a session up |
 | `ccrec export <session-id>... [--out <dir\|file.md\|->] [--lang en\|ja] [--no-tools] [--no-thinking] [--max-output <n>]` | Writes the conversation as Markdown |
 | `ccrec usage [<session-id>...] [--json]` | Usage per model |
+| `ccrec optimize [all \| session:<id> \| <project dir>] [--days <n> \| --since <date>\|last] [--until <date>] [--category <c>] [--limit <n>] [--account <id>]` | Compares the recordings with your Claude Code setup, as JSON |
 | `ccrec delete <session-id>...` | Deletes sessions |
 | `ccrec delete --before <yyyy-mm-dd> \| --older-than <n>d [--dry-run] [--account <id>]` | Deletes old sessions together |
 | `ccrec version` | Prints the version |
@@ -714,5 +752,6 @@ A recording is running at that moment. Wait a few seconds and delete again.
 | `~/.ccrec/logs/ingest.log` | When ingests were started and what they did |
 | `~/.ccrec/logs/hook.err` | The hooks' errors |
 | `~/.ccrec/drivers/` | Where further JDBC drivers go |
+| `~/.ccrec/prompt-coach/`, `~/.ccrec/setup-optimizer/` | The reports of the two skills, and the record of each run |
 | `~/.claude/settings.json` | Claude Code's settings; the hooks go here |
 | `~/.claude/settings.json.ccrec-bak` | The settings as they were before the hooks |

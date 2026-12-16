@@ -223,6 +223,24 @@ macOS アプリの「拡張機能」画面は、設置されているものと�
 
 iCloud Drive にだけあるファイルはダウンロードせず、「読み取れなかったファイル」に数えます。同じ理由で、アプリでのインポートでも、iCloud にだけある会話ログは失敗として表示されます。先に Finder でダウンロードしてください。
 
+## 設定の最適化
+
+`ccrec optimize` と `POST /api/optimize/analyze` は、同じ JSON を返します。API は `target`（`all`、`project`、`session`）、`project`、`sessionId`、`accountId`、`days` または `since`、`until`、`category`、`limit` を受け取ります。何も変更しませんが、削除と同じ確認を求めます。
+
+| キー | 内容 |
+|---|---|
+| `scope`、`totals`、`signals` | 調べた範囲と、候補のもとになった数 |
+| `setup` | このマシンの指示ファイル、ルール、Skill、コマンド、エージェント、フック、権限、MCP サーバー。MCP サーバーの引数、環境変数、ヘッダーは含めない。このマシンとは別のアカウントの記録では `known` が false になり、照合はしない |
+| `candidates` | 候補。順位の高い順に `limit` 件（既定は 30 件）まで。`candidatesFound` と `candidateKeys` は全候補が対象 |
+| `comparison` | 前回の提案がどうなったか。同じ対象と種類の実行の記録があるときだけ付く |
+
+候補には、`category`、`kind`、`action`（`new`、`improve`、`clean-up`）、4 件までの引用（`evidence`）、`existing`、`notes`、`draft` があります。`key` は、実行を重ねても同じ値です。
+
+- `roi` の点数は、回数 × セッション数 ×（1 + トークン数 / 1,000）です。順位付けにだけ使います。このトークン数は、そのやりとりにかかった量で、減らせる量ではありません。減らせる量の見積もりは `savings` にあり、計算の根拠を `basis` に示します。
+- 候補になるのは、2 セッション以上で合わせて 3 回以上起きたことです。対象が 1 つのセッションなら、その中で 3 回以上です。使っていない Skill と MCP サーバーは、14 日以上かつ 10 セッション以上を調べたときだけ示します。
+- 読むのは、期間内のセッションのうち最後の活動が新しい 1,000 件までです。それより多いときは `scope.capped` が true になります。
+- 文字列は、`redact` の設定にかかわらずすべて伏せ字の処理をします。
+
 ## 開発
 
 ```bash
@@ -234,6 +252,7 @@ npm pack        # 配布用 .tgz（ビルド込み）
 - `bin/`, `src/` — Node 製の CLI とフック（依存パッケージなし）
 - `skills/prompt-coach/` — Claude Code のスキル。`.claude-plugin/marketplace.json` で、リポジトリがこのスキルをプラグイン `ccrec` として配るマーケットプレイスになります。プラグインには独自のバージョンを付けていないので、Claude Code はコミット単位で更新します。プラグインとして入れたスキルは、ビルド済みのエンジンを含まないリポジトリの写しなので、PATH にある `ccrec` を通して記録を読みます
   - `scripts/analyze.mjs` が数え（中身は `lib.mjs`）、`scripts/history.mjs` が実行ごとの記録を `$CCREC_HOME/prompt-coach/`（0700）に残します。`runs/<時刻>.json` には、対象（`{"kind":"session","sessionId":…}` または `{"kind":"all"}`）、期間（`since`、`until`）、指摘ごとの割合（`rates`。作業のプロンプトに占める割合、その 10 件あたり、またはセッション 1 件あたり）、レポートにした指摘（`lib.mjs` の `FINDINGS` にある id）を入れます。`reports/prompt-review-<日付>.md` がレポートです。同じ対象の次のレビューは、この割合と比べます
+- `skills/setup-optimizer/` — プラグインのもう 1 つのスキル。`scripts/analyze.mjs` が `ccrec optimize` を実行し、`scripts/history.mjs` が実行ごとの記録を `$CCREC_HOME/setup-optimizer/runs/` に残します。エンジンは `comparison` と `--since last` のためにこの記録を読みます。`references/` には、候補の判断のしかたとレポートの形があります。macOS アプリも同じファイルを書きます
 - `engine/` — Java 製の記録エンジン。`RecordStore`（保存の抽象）、`ScalarDbRecordStore`（ScalarDB 実装）、`TranscriptParser`、`Ingester`、`Redactor`、`Syncer`（全社収集への送信口。現状は未実装で何もしません）
 
 依存バージョン（2026-10-07 に各レジストリで確認）: ScalarDB 3.19.1、Shadow 9.6.1、JUnit 6.1.3、Gradle 9.8.0。Jackson 2.18.7 と SLF4J 1.7.36 は ScalarDB 3.19.1 が解決するバージョンに合わせています。
