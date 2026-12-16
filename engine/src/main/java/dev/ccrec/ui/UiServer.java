@@ -20,6 +20,7 @@ import dev.ccrec.model.MessageRecord;
 import dev.ccrec.model.SessionRecord;
 import dev.ccrec.model.UsageRecord;
 import dev.ccrec.net.NetworkUse;
+import dev.ccrec.optimize.SetupOptimizer;
 import dev.ccrec.store.RecordStore;
 import java.io.IOException;
 import java.io.InputStream;
@@ -111,6 +112,7 @@ public final class UiServer implements AutoCloseable {
   private final IngestHandler ingestHandler;
   private final ImportHandler importHandler;
   private final ExtensionReport extensionReport;
+  private final ExtensionReport.Places places;
   private final Lock wholeHistory = new ReentrantLock(true);
   private final long startedAtMs = System.currentTimeMillis();
   private final HttpServer server;
@@ -187,6 +189,7 @@ public final class UiServer implements AutoCloseable {
       ExtensionReport.Places places)
       throws IOException {
     this.extensionReport = new ExtensionReport(places);
+    this.places = places;
     this.store = store;
     this.currentAccountId = currentAccountId;
     this.token = token;
@@ -318,6 +321,10 @@ public final class UiServer implements AutoCloseable {
       }
       if (method.equals("POST") && path.equals("/api/coach/analyze")) {
         coachAnalyze(exchange, bearerAuth);
+        return;
+      }
+      if (method.equals("POST") && path.equals("/api/optimize/analyze")) {
+        optimizeAnalyze(exchange, bearerAuth);
         return;
       }
       if (!method.equals("GET")) {
@@ -1000,6 +1007,47 @@ public final class UiServer implements AutoCloseable {
   }
 
   /** Runs read-only prompt-coach quantitative analysis for the native macOS app. */
+  /** What the recordings say about how Claude Code should be set up. It changes nothing. */
+  private void optimizeAnalyze(HttpExchange exchange, boolean bearerAuth) throws IOException {
+    if (!mutationAllowed(exchange, bearerAuth)) {
+      json(exchange, 403, JSON.createObjectNode().put("error", "not an authorized request"));
+      return;
+    }
+    JsonNode body;
+    byte[] raw = exchange.getRequestBody().readNBytes(MAX_BODY_BYTES);
+    try {
+      body = raw.length == 0 ? JSON.createObjectNode() : JSON.readTree(raw);
+    } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+      json(exchange, 400, JSON.createObjectNode().put("error", "invalid JSON body"));
+      return;
+    }
+    String accountId = body.path("accountId").asText("").isBlank() ? currentAccountId : body.path("accountId").asText();
+    if (accountId == null) {
+      json(exchange, 400, JSON.createObjectNode().put("error", "accountId is required"));
+      return;
+    }
+    SetupOptimizer.Request request =
+        new SetupOptimizer.Request(
+            body.path("target").asText("all"),
+            body.path("sessionId").asText(null),
+            body.path("project").asText(null),
+            accountId,
+            body.hasNonNull("days") ? body.path("days").asInt() : null,
+            body.path("since").asText(null),
+            body.path("until").asText(null),
+            body.path("category").asText("all"),
+            body.path("limit").asInt(30),
+            notInstalledReason(accountId) == null);
+    ObjectNode analysis;
+    try {
+      analysis = oneAtATime(() -> SetupOptimizer.analyze(store, home, places, request, UiServer::inTimeOrder));
+    } catch (IllegalArgumentException e) {
+      json(exchange, 400, JSON.createObjectNode().put("error", e.getMessage()));
+      return;
+    }
+    json(exchange, 200, analysis);
+  }
+
   private void coachAnalyze(HttpExchange exchange, boolean bearerAuth) throws IOException {
     if (!mutationAllowed(exchange, bearerAuth)) {
       json(exchange, 403, JSON.createObjectNode().put("error", "not an authorized request"));
@@ -1529,7 +1577,7 @@ public final class UiServer implements AutoCloseable {
    * at the very start, of what follows), and within one transcript the order of the lines is kept
    * whatever their times say.
    */
-  static List<MessageRecord> inTimeOrder(List<MessageRecord> records) {
+  public static List<MessageRecord> inTimeOrder(List<MessageRecord> records) {
     Map<String, Long> first = new HashMap<>();
     for (MessageRecord m : records) {
       if (m.ts() != null) {

@@ -25,6 +25,11 @@ Reading
   ccrec show <session-id> [--full] [--kind k1,k2] [--json]
   ccrec summary <session-id> [--json]
   ccrec usage [<session-id>...] [--json]
+  ccrec optimize [all | session:<id> | <project dir>] [--days n | --since <date>] [--until <date>]
+               [--category skills|instructions|hooks|agents|permissions] [--limit n]
+                                 what your sessions say about your Claude Code setup: Skills,
+                                 CLAUDE.md, hooks, subagents, permissions worth having, as JSON
+                                 with drafts; it changes nothing
   ccrec export <session-id>... [--out <dir|file.md|->] [--lang en|ja] [--no-tools]
                [--no-thinking] [--max-output n]
 
@@ -188,7 +193,7 @@ private func main() -> Int32 {
                 identity: IdentityResolver.resolve(paths: paths),
                 extraEnv: ["CCREC_UI_INFO": infoJSON]
             )
-        case "daemon", "ingest", "import", "sessions", "show", "delete", "usage", "summary", "export":
+        case "daemon", "ingest", "import", "sessions", "show", "delete", "usage", "summary", "export", "optimize":
             try paths.ensureHome()
             return runEngineSync(
                 paths: paths,

@@ -36,6 +36,11 @@ Reading
   ccrec usage [<session-id>...] [--json]
                                  tokens and API messages per model: of those sessions, or of
                                  the sessions "ccrec sessions" lists with the same options
+  ccrec optimize [all | session:<id> | <project dir>] [--days n | --since <date>] [--until <date>]
+               [--category skills|instructions|hooks|agents|permissions] [--limit n]
+                                 what your sessions say about your Claude Code setup: Skills,
+                                 CLAUDE.md, hooks, subagents, permissions worth having, as JSON
+                                 with drafts; it changes nothing
   ccrec export <session-id>... [--out <dir|file.md|->] [--lang en|ja] [--no-tools]
                [--no-thinking] [--max-output n]
                                  the conversation as Markdown, one file per session in --out
@@ -171,6 +176,7 @@ export async function main(args) {
     case 'usage':
     case 'summary':
     case 'export':
+    case 'optimize':
       return runEngine(ensureHome(), [command, ...rest], resolveIdentity());
     default:
       console.error(`ccrec: unknown command "${command}"\n`);

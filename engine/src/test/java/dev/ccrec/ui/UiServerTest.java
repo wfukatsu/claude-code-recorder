@@ -884,4 +884,29 @@ class UiServerTest {
       }
     }
   }
+
+  @Test
+  void theSetupIsAnalyzedForWhoeverHoldsTheToken(@TempDir Path dir) throws Exception {
+    Path home = Files.createDirectories(dir.resolve("home"));
+    ExtensionReport.Places places = new ExtensionReport.Places(dir.resolve("claude"), dir.resolve("user"), dir.resolve("managed"));
+    try (RecordStore store = store(dir);
+        UiServer server = new UiServer(store, "acct-alice", 0, TOKEN, home, null, JSON.createObjectNode(), null, null, places)) {
+      server.start();
+      URI uri = URI.create("http://127.0.0.1:" + server.port() + "/api/optimize/analyze");
+      HttpRequest.Builder post = HttpRequest.newBuilder(uri).header("Content-Type", "application/json");
+      HttpRequest without = post.copy().POST(HttpRequest.BodyPublishers.ofString("{}")).build();
+      assertEquals(401, client.send(without, HttpResponse.BodyHandlers.ofString()).statusCode());
+      post.header("Authorization", "Bearer " + TOKEN);
+      HttpResponse<String> answer =
+          client.send(post.copy().POST(HttpRequest.BodyPublishers.ofString("{\"days\":7}")).build(), HttpResponse.BodyHandlers.ofString());
+      assertEquals(200, answer.statusCode(), answer.body());
+      JsonNode analysis = JSON.readTree(answer.body());
+      assertEquals(0, analysis.path("scope").path("sessions").asInt());
+      assertTrue(analysis.path("setup").path("known").asBoolean());
+      for (String body : List.of("{\"category\":\"nope\"}", "{\"target\":\"project\"}", "{\"since\":\"soon\"}", "{")) {
+        HttpRequest request = post.copy().POST(HttpRequest.BodyPublishers.ofString(body)).build();
+        assertEquals(400, client.send(request, HttpResponse.BodyHandlers.ofString()).statusCode(), body);
+      }
+    }
+  }
 }
