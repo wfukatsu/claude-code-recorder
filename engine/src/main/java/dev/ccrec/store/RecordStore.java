@@ -58,6 +58,12 @@ public interface RecordStore extends AutoCloseable {
   /** In source order: main thread first, then each sub-agent. */
   List<MessageRecord> messages(String sessionId);
 
+  /**
+   * Those of {@link #messages} that show what was used and what it spent: prompts, responses, tool
+   * calls and the instructions loaded. The rest, such as tool results, is most of a session.
+   */
+  List<MessageRecord> usageMessages(String sessionId);
+
   Optional<String> content(String contentHash);
 
   /** What a session spent, one record per model, in model order. */

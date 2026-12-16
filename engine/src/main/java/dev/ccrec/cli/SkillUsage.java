@@ -94,7 +94,7 @@ public final class SkillUsage {
         continue;
       }
       scanned++;
-      tally.add(session, orderer.apply(store.messages(session.sessionId())));
+      tally.add(session, orderer.apply(store.usageMessages(session.sessionId())));
     }
     root.put("sessionsScanned", scanned);
     tally.rows().forEach(skillsOut::add);

@@ -127,6 +127,21 @@ class ExtensionUsageTest {
   }
 
   @Test
+  void aCallCopiedToASubagentIsCountedOnce() {
+    session("s1", NOW);
+    call("s1", "main", "Agent", "{\"subagent_type\":\"Explore\"}", "t1");
+    call("s1", "a1", "Agent", "{\"subagent_type\":\"Explore\"}", "t1");
+    call("s1", "a1", "Agent", "{\"subagent_type\":\"Explore\"}", "t2");
+    assertEquals(2, only(How.AGENT).count());
+    session("s2", NOW);
+    call("s2", "main", "Skill", "{\"skill\":\"tidy\"}", "t3");
+    base("s2", "main", "/x/skills/tidy");
+    call("s2", "a1", "Skill", "{\"skill\":\"tidy\"}", "t3");
+    base("s2", "a1", "/x/skills/tidy");
+    assertEquals(Map.of("/x/skills/tidy", 1L), counts(How.SKILL));
+  }
+
+  @Test
   void countsEachFileLoadedAtTheStart() {
     session("s1", NOW);
     context(
@@ -252,6 +267,10 @@ class ExtensionUsageTest {
     add(session, agent, "tool_use", null, tool, input, null);
   }
 
+  private void call(String session, String agent, String tool, String input, String toolUseId) {
+    message(session, agent, "tool_use", null, tool, input, null, null, null, toolUseId);
+  }
+
   private void base(String session, String agent, String path) {
     add(session, agent, "user_meta", null, null, "Base directory for this skill: " + path + "\n\n# Skill", null);
   }
@@ -274,13 +293,19 @@ class ExtensionUsageTest {
 
   private void message(
       String session, String agent, String kind, String subtype, String tool, String text, String attributes, String messageId, Long tokens) {
+    message(session, agent, kind, subtype, tool, text, attributes, messageId, tokens, null);
+  }
+
+  private void message(
+      String session, String agent, String kind, String subtype, String tool, String text, String attributes, String messageId, Long tokens,
+      String toolUseId) {
     List<MessageRecord> list = messages.get(session);
     String hash = "h" + text.hashCode();
     contents.put(hash, text);
     list.add(
         new MessageRecord(
             session, agent, list.size(), 0, "me", kind, subtype, sessions.get(session).startedAt(), null, null, messageId,
-            "claude-opus-5-5", tool, null, hash, text.length(), text.substring(0, Math.min(1000, text.length())), tokens,
+            "claude-opus-5-5", tool, toolUseId, hash, text.length(), text.substring(0, Math.min(1000, text.length())), tokens,
             tokens, null, null, null, null, null, null, null, attributes));
   }
 
@@ -320,7 +345,7 @@ class ExtensionUsageTest {
             (proxy, method, args) ->
                 switch (method.getName()) {
                   case "sessions" -> sessions.values().stream().limit((int) args[1]).toList();
-                  case "messages" -> messages.get((String) args[0]);
+                  case "usageMessages" -> messages.get((String) args[0]);
                   case "content" -> {
                     contentsRead.add((String) args[0]);
                     yield Optional.ofNullable(contents.get((String) args[0]));

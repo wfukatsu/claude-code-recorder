@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -92,7 +93,7 @@ public record ExtensionUsage(
         continue;
       }
       scanned.add(session);
-      List<MessageRecord> ordered = orderer.apply(store.messages(session.sessionId()));
+      List<MessageRecord> ordered = orderer.apply(store.usageMessages(session.sessionId()));
       tally.add(session, ordered);
       counter.add(session, ordered);
     }
@@ -143,6 +144,8 @@ public record ExtensionUsage(
 
     void add(SessionRecord session, List<MessageRecord> ordered) {
       Map<String, List<Called>> waiting = new HashMap<>();
+      // A subagent's records can begin with a copy of the conversation it was started from.
+      Set<String> calls = new HashSet<>();
       for (MessageRecord m : ordered) {
         long at = m.ts() != null ? m.ts() : lastActivity(session);
         String attributed = SkillUsage.extractExplicitSkill(m);
@@ -152,6 +155,9 @@ public record ExtensionUsage(
         switch (m.kind()) {
           case "tool_use" -> {
             signals.add(Signal.TOOL_USE);
+            if (m.toolUseId() != null && !calls.add(m.toolUseId())) {
+              continue;
+            }
             String skill = SkillUsage.calledSkill(m, store::content);
             if (skill != null && !skill.isEmpty()) {
               waiting.computeIfAbsent(m.agentId(), k -> new ArrayList<>()).add(new Called(How.SKILL, skill, at));
