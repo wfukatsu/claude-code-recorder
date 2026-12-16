@@ -223,6 +223,12 @@ public actor EngineClient {
         return try await send(method: "POST", path: "/api/coach/analyze", query: [], body: encoded)
     }
 
+    /// Compares what was recorded with how Claude Code is set up. It reads every session in scope.
+    public func optimizeAnalyzeRaw(_ request: OptimizeAnalyzeRequest) async throws -> Data {
+        let encoded = try JSONEncoder().encode(request)
+        return try await send(method: "POST", path: "/api/optimize/analyze", query: [], body: encoded, over: patientSession)
+    }
+
     /// Subscribes to Server-Sent Events (`/api/events`) for real-time UI updates.
     public nonisolated func eventsStream() -> AsyncThrowingStream<DaemonEvent, Error> {
         let endpoint = self.endpoint
