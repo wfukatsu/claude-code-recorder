@@ -151,6 +151,9 @@ public final class SetupOptimizer {
     }
     int limit = request.limit() <= 0 ? 30 : Math.min(request.limit(), MAX_CANDIDATES);
     node.put("candidatesFound", candidates.size());
+    // Of all of them, for the next run to tell what is new.
+    ArrayNode keys = node.putArray("candidateKeys");
+    candidates.forEach(candidate -> keys.add(candidate.key()));
     ArrayNode list = node.putArray("candidates");
     Map<String, Integer> numbers = new HashMap<>();
     for (Candidate candidate : candidates.subList(0, Math.min(limit, candidates.size()))) {
