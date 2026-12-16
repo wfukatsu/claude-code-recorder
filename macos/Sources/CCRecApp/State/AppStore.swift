@@ -12,6 +12,8 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     case coach
     case purge
     case status
+    // Last, so that the shortcuts of the others, which follow this order, stay as they are.
+    case extensions
 
     var id: String { rawValue }
 
@@ -23,6 +25,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         case .coach: return l.t("振り返り", "Prompt Coach")
         case .purge: return l.t("DB パージ", "Database Purge")
         case .status: return l.t("状態・診断", "Status")
+        case .extensions: return l.t("拡張機能", "Extensions")
         }
     }
 
@@ -34,6 +37,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         case .coach: return "sparkles"
         case .purge: return "cylinder.split.1x2"
         case .status: return "stethoscope"
+        case .extensions: return "puzzlepiece.extension"
         }
     }
 }
@@ -291,6 +295,26 @@ final class AppStore {
     var skillUsage: SkillUsageResponse?
     var isLoadingSkillUsage: Bool = false
     var includeInferredSkills: Bool = true
+
+    // Extensions of Claude Code
+    var extensionDays: Int = 0
+    var extensionQuery = ExtensionListQuery()
+    var extensionList: ExtensionListResponse?
+    var extensionListError: String?
+    /// nil while the recordings are being read, and when that failed.
+    var extensionUsage: ExtensionUsageResponse?
+    var extensionUsageError: String?
+    var selectedExtensionId: String?
+    var extensionDetail: ExtensionDetail?
+    var extensionDetailError: String?
+    /// Account and period of the answers above; an answer to an earlier question is dropped.
+    private var extensionsAskedFor: ExtensionQuestion?
+
+    private struct ExtensionQuestion: Equatable {
+        let account: String?
+        let days: Int
+        let number: Int
+    }
 
     // Prompt Coach View
     var coachReports: [PromptCoachReport] = []
@@ -999,6 +1023,78 @@ final class AppStore {
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Reads the list and the usage, unless the answers for this account and period are there or
+    /// on their way. The list comes first; the usage takes longer.
+    func loadExtensions(reload: Bool = false) async {
+        let before = extensionsAskedFor
+        let sameAccount = before != nil && before?.account == selectedAccountId
+        if !reload, sameAccount, before?.days == extensionDays { return }
+        let question = ExtensionQuestion(
+            account: selectedAccountId, days: extensionDays, number: (before?.number ?? 0) + 1)
+        extensionsAskedFor = question
+        extensionUsage = nil
+        extensionUsageError = nil
+        if !sameAccount {
+            extensionList = nil
+            extensionQuery.clear()
+            selectExtension(nil)
+        }
+        if reload || extensionList == nil {
+            extensionListError = nil
+            do {
+                let list = try await supervisor.ensureClient().extensions(account: question.account)
+                guard extensionsAskedFor == question else { return }
+                extensionList = list
+            } catch {
+                guard extensionsAskedFor == question else { return }
+                extensionList = nil
+                extensionListError = error.localizedDescription
+                return
+            }
+        }
+        await loadExtensionUsage(question)
+        if reload, extensionsAskedFor == question { selectExtension(selectedExtensionId) }
+    }
+
+    func retryExtensionUsage() async {
+        guard let question = extensionsAskedFor else { return }
+        extensionUsageError = nil
+        await loadExtensionUsage(question)
+    }
+
+    private func loadExtensionUsage(_ question: ExtensionQuestion) async {
+        do {
+            let usage = try await supervisor.ensureClient()
+                .extensionUsage(account: question.account, days: question.days)
+            guard extensionsAskedFor == question, let list = extensionList else { return }
+            extensionUsage = usage
+            // An item that only the recordings of another period had is gone.
+            if let id = selectedExtensionId,
+               !ExtensionRow.join(list: list, usage: usage).contains(where: { $0.id == id }) {
+                selectExtension(nil)
+            }
+        } catch {
+            guard extensionsAskedFor == question else { return }
+            extensionUsageError = error.localizedDescription
+        }
+    }
+
+    func selectExtension(_ id: String?) {
+        if id != selectedExtensionId || id == nil { extensionDetail = nil }
+        extensionDetailError = nil
+        selectedExtensionId = id
+        let items = (extensionList?.items ?? []) + (extensionUsage?.items ?? [])
+        guard let id, items.first(where: { $0.id == id })?.installed == .installed else { return }
+        Task {
+            do {
+                let detail = try await supervisor.ensureClient().extensionDetail(id: id)
+                if selectedExtensionId == id { extensionDetail = detail }
+            } catch {
+                if selectedExtensionId == id { extensionDetailError = error.localizedDescription }
+            }
         }
     }
 

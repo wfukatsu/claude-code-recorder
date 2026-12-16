@@ -185,6 +185,8 @@ private struct MainWindowView: View {
                         DatabasePurgeView(store: store)
                     case .status:
                         StatusView(store: store)
+                    case .extensions:
+                        ExtensionsView(store: store)
                     }
                 }
             }
