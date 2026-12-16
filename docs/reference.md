@@ -214,11 +214,11 @@ Personal and plugin items are judged by the personal settings. A project whose s
 | Subagent | call of the `Agent` tool (`Task` in older versions) |
 | Rule, `CLAUDE.md` files | file loaded into the context (`instructions`, `nested_memory`) |
 
-- The period takes the sessions last active in it, as the Usage screen does. All versions of a plugin are added up.
+- Only use within the period counts, also in a session that began before it. A record without a time counts as of its session's last activity. The usage by skill on the Usage screen counts the same way; the other totals there take whole sessions. All versions of a plugin are added up.
 - Skills of the same name are told apart by the folder Claude Code records after the call. A use without it is given to none of them and shown separately.
 - The estimated cost of a skill is the one the Usage screen shows with inferred messages included. The details say how many messages were attributed and how many inferred.
 - Rules that apply to every file stay at "Cannot tell" until a recording shows that such rules are recorded.
-- The same account's sessions from another machine count too. When a session is not ingested yet, was deleted, or is beyond the 1,000 latest, the screen says so.
+- The same account's sessions from another machine count too. When a session is not ingested yet, was deleted, or is beyond the 1,000 last active in the period, the screen says so.
 
 For an account other than the one in use on this Mac, only recorded use is shown.
 

@@ -521,6 +521,7 @@ public struct SkillUsageResponse: Codable, Equatable, Sendable {
     public let days: Int
     public let includeInferred: Bool
     public let sessionsScanned: Int
+    public let capped: Bool
     public let skills: [SkillUsageRow]
 }
 
