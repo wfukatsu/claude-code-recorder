@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { escapeValue, sqliteUrl } from './properties.js';
 
 export function homeDir() {
   return process.env.CCREC_HOME || path.join(os.homedir(), '.ccrec');
@@ -21,14 +22,14 @@ export function ensureHome() {
   process.umask(0o077);
   const properties = path.join(home, 'database.properties');
   if (!fs.existsSync(properties)) {
-    const database = path.join(home, 'ccrec.sqlite3');
+    const database = path.resolve(home, 'ccrec.sqlite3');
     fs.writeFileSync(
       properties,
       [
         '# ScalarDB configuration. Replace these lines to record into another database;',
         '# nothing else changes. JDBC drivers that are not bundled go into ./drivers/.',
         'scalar.db.storage=jdbc',
-        `scalar.db.contact_points=jdbc:sqlite:${database}?busy_timeout=10000`,
+        `scalar.db.contact_points=${escapeValue(sqliteUrl(database))}`,
         'scalar.db.username=',
         'scalar.db.password=',
         'scalar.db.transaction_manager=consensus-commit',

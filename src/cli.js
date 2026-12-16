@@ -5,6 +5,7 @@ import { runHook } from './hook.js';
 import { resolveIdentity } from './identity.js';
 import { hooksInstalled, installHooks, uninstallHooks, userSettingsPath } from './install.js';
 import { ensureHome, homeDir } from './paths.js';
+import { databaseProblem } from './properties.js';
 import { queueStatus } from './queue.js';
 
 // An ingest takes seconds, and waits up to a minute for another one: past this, it is not coming.
@@ -87,8 +88,19 @@ function tail(file, lines) {
   }
 }
 
+function databaseConfiguration(home) {
+  const file = path.join(home, 'database.properties');
+  try {
+    // Java reads the bytes as Latin-1.
+    return { file, problem: databaseProblem(fs.readFileSync(file, 'latin1')) };
+  } catch (error) {
+    return { file, problem: error.code === 'ENOENT' ? 'not there' : error.message };
+  }
+}
+
 function doctor() {
   const home = homeDir();
+  const database = databaseConfiguration(home);
   const java = javaMajorVersion();
   const queue = queueStatus(home);
   const stuck = queue.waiting > 0 && Date.now() - queue.oldest > STUCK_AFTER_MILLIS;
@@ -96,7 +108,7 @@ function doctor() {
   const checks = [
     ['Java 17 or later', java !== null && java >= 17, java === null ? `${javaCommand()} not runnable` : `found ${java}`],
     ['engine JAR', fs.existsSync(jarPath()), jarPath()],
-    ['ScalarDB configuration', fs.existsSync(path.join(home, 'database.properties')), path.join(home, 'database.properties')],
+    ['ScalarDB configuration', !database.problem, database.problem ? `${database.file}: ${database.problem}` : database.file],
     ['hooks installed', hooksInstalled(userSettingsPath()), userSettingsPath()],
     [
       'queued sessions recorded',

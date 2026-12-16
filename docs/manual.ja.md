@@ -624,7 +624,7 @@ rm -rf ~/.ccrec          # 記録したデータをすべて消す
 |---|---|---|
 | `Java 17 or later` | Java が無い、または古い | Java 17 以降を入れる。別の場所の Java を使うなら、環境変数 `CCREC_JAVA` に `java` のパスを設定する |
 | `engine JAR` | エンジンが入っていない | 配布パッケージを入れ直す |
-| `ScalarDB configuration` | 初期設定をしていない | `ccrec init` を実行する |
+| `ScalarDB configuration` | `database.properties` が無いか、SQLite のパスが絶対パスになっていない。Windows では、1.5.0 までの版が相対パスとして読まれるパスを書き、作業フォルダごとに別のファイルへ記録していた | 無ければ `ccrec init` を実行する。あれば `~/.ccrec/database.properties` のパスを `/` 区切りに直し（`jdbc:sqlite:C:/Users/alice/.ccrec/ccrec.sqlite3?busy_timeout=10000`）、それまでのセッションを `ccrec import` で取り込み直す |
 | `hooks installed` | フックが入っていない | `ccrec install-hooks` を実行する |
 | `queued sessions recorded` | 10 分以上記録されていないセッションがある | `ccrec ingest` を実行する。直らなければ、表示される `ingest.log` の内容を確かめる |
 | `queue entries readable` | 壊れたキューがある | `~/.ccrec/spool/*.json.bad` を確かめ、不要なら消す |
