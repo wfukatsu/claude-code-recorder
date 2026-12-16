@@ -35,6 +35,15 @@ struct EngineIntegrationTests {
         ].joined(separator: "\n") + "\n"
         try transcriptText.write(to: transcript, atomically: true, encoding: .utf8)
 
+        // The person's Claude Code folder for this test; the real one is not looked at.
+        let claudeConfig = dir.appendingPathComponent("claude", isDirectory: true)
+        for name in ["prompt-coach", "idle"] {
+            let skill = claudeConfig.appendingPathComponent("skills/\(name)", isDirectory: true)
+            try FileManager.default.createDirectory(at: skill, withIntermediateDirectories: true)
+            try "---\ndescription: About \(name)\n---\nBody".write(
+                to: skill.appendingPathComponent("SKILL.md"), atomically: true, encoding: .utf8)
+        }
+
         let identity = ResolvedIdentity(
             hostId: "test-host",
             account: .init(accountId: "acct-e2e", email: "e2e@example.com", displayName: "E2E User", orgId: "org-1", orgName: "Org", authMethod: "env")
@@ -45,6 +54,7 @@ struct EngineIntegrationTests {
         proc.arguments = runtime.javaArguments(home: paths.home, engineArgs: ["daemon"], daemonSizing: true)
         var procEnv = env
         procEnv["CCREC_IDENTITY_JSON"] = identity.jsonString()
+        procEnv["CLAUDE_CONFIG_DIR"] = claudeConfig.path
         proc.environment = procEnv
 
         let inPipe = Pipe()
@@ -129,6 +139,23 @@ struct EngineIntegrationTests {
         #expect(bySkill.skills.first?.outputTokens == 34)
         #expect(bySkill.skills.first?.attributedMessages == 1)
         #expect((bySkill.skills.first?.estCostUsd ?? 0) > 0)
+
+        // The installed extensions, then what was used of them, then one in full.
+        let extensions = try await client.extensions(account: "acct-e2e")
+        #expect(extensions.notInstalledReason == nil)
+        let installed = extensions.items.filter { $0.scope == .personal }
+        #expect(installed.map(\.name).sorted() == ["idle", "prompt-coach"])
+        let extensionUsage = try await client.extensionUsage(account: "acct-e2e", days: 0)
+        let rows = ExtensionListQuery().apply(to: ExtensionRow.join(list: extensions, usage: extensionUsage))
+            .filter { $0.item.scope == .personal }
+        #expect(rows.map(\.item.name) == ["idle", "prompt-coach"])
+        #expect(rows.last?.use?.usage == .usedUncounted)
+        #expect(rows.last?.use?.spent?.attributedMessages == 1)
+        #expect(extensionUsage.sessions[sessionId]?.title == "Native App E2E")
+        let detail = try await client.extensionDetail(id: try #require(rows.first?.item.id))
+        #expect(detail.body.hasSuffix("Body"))
+        #expect(detail.item.description == "About idle")
+        await #expect(throws: EngineClientError.self) { try await client.extensionDetail(id: "unknown") }
 
         // Prompt Coach analyze E2E check.
         let analysisData = try await client.coachAnalyzeRaw(
