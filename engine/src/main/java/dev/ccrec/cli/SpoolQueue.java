@@ -88,6 +88,23 @@ public final class SpoolQueue {
     }
   }
 
+  /**
+   * How many sessions were deleted in the last {@code days} days, or ever when it is 0. The mark is
+   * empty: it does not tell when the session itself was.
+   */
+  public static int deletedSince(Path spool, int days) throws IOException {
+    long since = days <= 0 ? 0L : System.currentTimeMillis() - days * 86_400_000L;
+    int deleted = 0;
+    if (Files.isDirectory(spool)) {
+      try (DirectoryStream<Path> marks = Files.newDirectoryStream(spool, "*.ignored")) {
+        for (Path mark : marks) {
+          deleted += mark.toFile().lastModified() >= since ? 1 : 0;
+        }
+      }
+    }
+    return deleted;
+  }
+
   /** The mark that goes with a queue entry. */
   static Path done(Path entry) {
     String name = entry.getFileName().toString();

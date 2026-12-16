@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.ccrec.extensions.ExtensionReport;
 import dev.ccrec.ingest.Ingester;
 import dev.ccrec.model.Account;
 import dev.ccrec.redact.Redactor;
@@ -727,6 +728,106 @@ class UiServerTest {
         assertFalse(hallmark.path("hasUnpricedModel").asBoolean());
         assertEquals(java.time.Instant.parse("2026-10-08T01:01:10.000Z").toEpochMilli(), hallmark.path("lastAt").asLong());
       }
+    }
+  }
+
+  @Test
+  void extensionsAreListedWithWhatTheRecordingsShowOfThem(@TempDir Path dir) throws Exception {
+    Path home = Files.createDirectories(dir.resolve("recorder"));
+    Path claude = dir.resolve("user/.claude");
+    Path shop = Files.createDirectories(dir.resolve("shop/.git")).getParent();
+    for (String name : List.of("tidy", "idle")) {
+      Files.createDirectories(claude.resolve("skills/" + name));
+      Files.writeString(claude.resolve("skills/" + name + "/SKILL.md"), "---\ndescription: about " + name + "\n---\nbody");
+    }
+    Files.createDirectories(claude.resolve("rules"));
+    Files.writeString(claude.resolve("rules/java.md"), "---\npaths: '*.java'\n---\nx");
+    Files.createDirectories(shop.resolve(".claude/skills/pack"));
+    Files.writeString(shop.resolve(".claude/skills/pack/SKILL.md"), "x");
+
+    String sid = "77777777-2222-3333-4444-555555555555";
+    try (RecordStore store = store(dir)) {
+      Path transcript = dir.resolve(sid + ".jsonl");
+      Files.writeString(
+          transcript,
+          String.join(
+                  "\n",
+                  "{\"type\":\"user\",\"timestamp\":\"2026-10-08T01:00:00.000Z\",\"cwd\":\"" + shop + "\",\"promptSource\":\"typed\","
+                      + "\"message\":{\"role\":\"user\",\"content\":\"<command-name>/removed</command-name>\"}}",
+                  "{\"type\":\"assistant\",\"timestamp\":\"2026-10-08T01:00:02.000Z\",\"message\":{\"id\":\"m1\",\"model\":\"claude-opus-5-5\","
+                      + "\"usage\":{\"input_tokens\":5,\"output_tokens\":5},\"content\":[{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"Skill\",\"input\":{\"skill\":\"tidy\"}}]}}",
+                  "{\"type\":\"user\",\"isMeta\":true,\"timestamp\":\"2026-10-08T01:00:03.000Z\",\"message\":{\"role\":\"user\",\"content\":["
+                      + "{\"type\":\"text\",\"text\":\"Base directory for this skill: " + claude.resolve("skills/tidy") + "\\n\\nbody\"}]}}",
+                  "{\"type\":\"attachment\",\"timestamp\":\"2026-10-08T01:00:04.000Z\",\"attachment\":{\"type\":\"nested_memory\","
+                      + "\"path\":\"" + claude.resolve("rules/java.md") + "\",\"content\":{\"isRule\":true}}}")
+              + "\n");
+      new Ingester(store, Redactor.standard(), Syncer.NONE, true, "host-1")
+          .ingestSession(transcript, sid, new Account("acct-alice", null, null, "org-1", null, "env"));
+      Path spool = Files.createDirectories(home.resolve("spool"));
+      Files.writeString(spool.resolve("w.json"), "{\"session_id\":\"w\",\"ingest_requested_at\":\"2026-10-08T01:00:00Z\"}");
+      Files.writeString(spool.resolve("new.ignored"), "");
+      Path old = Files.writeString(spool.resolve("old.ignored"), "");
+      Files.setLastModifiedTime(old, java.nio.file.attribute.FileTime.from(java.time.Instant.now().minus(java.time.Duration.ofDays(90))));
+      int records = store.messages(sid).size();
+      int sessions = store.sessions("acct-alice", 100).size();
+
+      ExtensionReport.Places places = new ExtensionReport.Places(claude, dir.resolve("user"), dir.resolve("managed"));
+      try (UiServer server = new UiServer(store, "acct-alice", 0, TOKEN, home, null, JSON.createObjectNode(), null, null, places)) {
+        server.start();
+        for (String path : List.of("/api/extensions", "/api/extensions/usage", "/api/extensions/detail?id=x")) {
+          assertEquals(401, get(server, path, false).statusCode());
+        }
+
+        JsonNode list = json(server, "/api/extensions");
+        assertTrue(list.path("notInstalledReason").isNull());
+        java.util.Map<String, JsonNode> items = new java.util.HashMap<>();
+        list.path("items").forEach(item -> items.put(item.path("name").asText(), item));
+        assertEquals(java.util.Set.of("tidy", "idle", "java", "pack"), items.keySet());
+        assertEquals("enabled", items.get("tidy").path("enabled").asText());
+        assertEquals(shop.toString(), items.get("pack").path("project").asText());
+
+        JsonNode usage = json(server, "/api/extensions/usage?days=0");
+        JsonNode of = usage.path("usage");
+        assertEquals(1, of.path(items.get("tidy").path("id").asText()).path("count").asInt());
+        assertEquals(1, of.path(items.get("tidy").path("id").asText()).path("spent").path("inferredMessages").asInt());
+        assertEquals("none", of.path(items.get("idle").path("id").asText()).path("usage").asText());
+        assertEquals("loaded", of.path(items.get("java").path("id").asText()).path("usage").asText());
+        assertEquals("removed", usage.path("items").get(0).path("name").asText());
+        assertEquals("recorded", usage.path("items").get(0).path("installed").asText());
+        assertTrue(usage.path("sessions").has(sid));
+        assertEquals(1, usage.path("waiting").asInt());
+        assertEquals(2, usage.path("deleted").asInt());
+        assertEquals(1, json(server, "/api/extensions/usage?days=30").path("deleted").asInt());
+
+        JsonNode detail = json(server, "/api/extensions/detail?id=" + items.get("java").path("id").asText());
+        assertEquals("*.java", detail.path("appliesTo").get(0).asText());
+        assertTrue(detail.path("body").asText().endsWith("x"));
+        for (String id : List.of("unknown", claude.resolve("rules/java.md").toString(), "")) {
+          assertEquals(
+              404,
+              get(server, "/api/extensions/detail?id=" + java.net.URLEncoder.encode(id, StandardCharsets.UTF_8), true).statusCode());
+        }
+
+        // What is no longer recorded cannot show that something was not used.
+        Files.writeString(home.resolve("config.json"), "{\"exclude\":[\"tool_use\"]}");
+        assertEquals(
+            "undecidable",
+            json(server, "/api/extensions/usage?days=0").path("usage").path(items.get("idle").path("id").asText()).path("usage").asText());
+
+        JsonNode bobs = json(server, "/api/extensions?account=acct-bob");
+        assertEquals("other_account", bobs.path("notInstalledReason").asText());
+        assertEquals(0, bobs.path("items").size());
+        assertEquals("other_account", json(server, "/api/extensions/usage?account=acct-bob&days=0").path("notInstalledReason").asText());
+      }
+      try (UiServer server = new UiServer(store, null, 0, TOKEN, home, null, JSON.createObjectNode(), null, null, places)) {
+        server.start();
+        JsonNode usage = json(server, "/api/extensions/usage?account=acct-alice&days=0");
+        assertEquals("unknown_account", usage.path("notInstalledReason").asText());
+        assertTrue(usage.path("items").size() > 0);
+        usage.path("items").forEach(item -> assertFalse(item.has("installed") || item.has("enabled")));
+      }
+      assertEquals(records, store.messages(sid).size());
+      assertEquals(sessions, store.sessions("acct-alice", 100).size());
     }
   }
 

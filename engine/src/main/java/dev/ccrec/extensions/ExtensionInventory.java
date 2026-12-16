@@ -58,6 +58,29 @@ public record ExtensionInventory(List<ExtensionItem> items, int unreadable) {
     return start;
   }
 
+  /**
+   * The item for a rule or an instruction file met outside the places {@link #collect} looks in, such
+   * as a CLAUDE.md of a subfolder.
+   */
+  static ExtensionItem found(Kind kind, Path file, Path config, Path home) {
+    Collector collector = new Collector(config.toAbsolutePath().normalize(), home.toAbsolutePath().normalize());
+    boolean personal = file.startsWith(collector.config);
+    Path folder = file.getParent();
+    for (Path at = folder; at != null; at = at.getParent()) {
+      if (at.endsWith(".claude") && at.getParent() != null) {
+        folder = at.getParent();
+      }
+    }
+    Path project = personal ? null : projectOf(folder);
+    Place place = new Place(personal ? Scope.PERSONAL : Scope.PROJECT, project, null);
+    String name = collector.shown(file, personal ? collector.config : project);
+    if (kind == Kind.RULE) {
+      name = name.replaceFirst("^.*?(\\.claude/)?rules/", "").replaceFirst("\\.md$", "");
+    }
+    collector.add(kind, file, name, place);
+    return collector.items.values().iterator().next();
+  }
+
   private static final class Collector {
 
     private static final ObjectMapper JSON = new ObjectMapper();

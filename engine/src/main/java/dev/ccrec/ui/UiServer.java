@@ -13,6 +13,8 @@ import dev.ccrec.cli.SessionSummary;
 import dev.ccrec.cli.SkillUsage;
 import dev.ccrec.cli.SpoolQueue;
 import dev.ccrec.cli.SummaryCache;
+import dev.ccrec.extensions.ExtensionReport;
+import dev.ccrec.extensions.ExtensionUsage;
 import dev.ccrec.model.Account;
 import dev.ccrec.model.MessageRecord;
 import dev.ccrec.model.SessionRecord;
@@ -105,6 +107,7 @@ public final class UiServer implements AutoCloseable {
   private final JsonNode launcher;
   private final IngestHandler ingestHandler;
   private final ImportHandler importHandler;
+  private final ExtensionReport extensions;
   private final long startedAtMs = System.currentTimeMillis();
   private final HttpServer server;
   private final ExecutorService workers =
@@ -161,6 +164,25 @@ public final class UiServer implements AutoCloseable {
       IngestHandler ingestHandler,
       ImportHandler importHandler)
       throws IOException {
+    this(
+        store, currentAccountId, port, token, home, config, launcher, ingestHandler, importHandler,
+        ExtensionReport.Places.ofThisMachine());
+  }
+
+  /** @param places where to look for Claude Code's extensions */
+  UiServer(
+      RecordStore store,
+      String currentAccountId,
+      int port,
+      String token,
+      Path home,
+      Path config,
+      JsonNode launcher,
+      IngestHandler ingestHandler,
+      ImportHandler importHandler,
+      ExtensionReport.Places places)
+      throws IOException {
+    this.extensions = new ExtensionReport(places);
     this.store = store;
     this.currentAccountId = currentAccountId;
     this.token = token;
@@ -1060,6 +1082,20 @@ public final class UiServer implements AutoCloseable {
               includeInferred,
               MAX_SESSIONS,
               UiServer::inTimeOrder));
+    } else if (path.equals("extensions")) {
+      json(exchange, 200, extensions(query.getOrDefault("account", currentAccountId)));
+    } else if (path.equals("extensions/usage")) {
+      json(
+          exchange,
+          200,
+          extensionUsage(query.getOrDefault("account", currentAccountId), number(query, "days", 30, 3650)));
+    } else if (path.equals("extensions/detail")) {
+      Optional<ObjectNode> detail = extensions.detail(query.getOrDefault("id", ""), workingFolders());
+      if (detail.isPresent()) {
+        json(exchange, 200, detail.get());
+      } else {
+        text(exchange, 404, "no such extension; it may have been removed since the list was made");
+      }
     } else if (path.equals("accounts")) {
       json(exchange, 200, accounts());
     } else if (path.equals("status")) {
@@ -1206,6 +1242,61 @@ public final class UiServer implements AutoCloseable {
     node.put("heapMaxBytes", runtime.maxMemory());
     node.put("protocolVersion", 1);
     return node;
+  }
+
+  // ---- extensions of Claude Code ------------------------------------------------------------
+
+  private ObjectNode extensions(String accountId) {
+    String reason = notInstalledReason(accountId);
+    ObjectNode node;
+    if (reason == null) {
+      node = extensions.list(workingFolders());
+    } else {
+      node = JSON.createObjectNode();
+      node.put("unreadable", 0);
+      node.putArray("items");
+    }
+    node.put("notInstalledReason", reason);
+    return node;
+  }
+
+  private ObjectNode extensionUsage(String accountId, int days) throws IOException {
+    String reason = notInstalledReason(accountId);
+    Set<String> excluded = new java.util.HashSet<>();
+    readConfig().path("exclude").forEach(entry -> excluded.add(entry.asText()));
+    ObjectNode node =
+        extensions.usage(
+            ExtensionUsage.of(store, accountId, days, MAX_SESSIONS, UiServer::inTimeOrder),
+            reason == null ? workingFolders() : null,
+            excluded);
+    node.put("notInstalledReason", reason);
+    node.put("days", days);
+    // The queue and the marks of deletion are this Mac's, and say nothing of another account.
+    boolean known = home != null && !"other_account".equals(reason);
+    node.put("waiting", known ? SpoolQueue.of(home.resolve("spool")).waiting() : 0);
+    node.put("deleted", known ? SpoolQueue.deletedSince(home.resolve("spool"), days) : 0);
+    return node;
+  }
+
+  /** Why nothing can be said of what is installed: the files here are those of the person using this Mac. */
+  private String notInstalledReason(String accountId) {
+    if (currentAccountId == null) {
+      return "unknown_account";
+    }
+    return currentAccountId.equals(accountId) ? null : "other_account";
+  }
+
+  /** Where the sessions of the person using this Mac ran. */
+  private List<Path> workingFolders() {
+    if (currentAccountId == null) {
+      return List.of();
+    }
+    return store.sessions(currentAccountId, MAX_SESSIONS).stream()
+        .map(SessionRecord::projectPath)
+        .filter(path -> path != null && !path.isBlank())
+        .distinct()
+        .map(Path::of)
+        .toList();
   }
 
   private ObjectNode accounts() {
