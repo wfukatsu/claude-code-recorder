@@ -217,7 +217,7 @@ All existing `UiServer` endpoints (`/api/accounts`, `/api/sessions`, `/api/sessi
 
 - **JVM flags**:
   ```text
-  -Xms24m -Xmx256m
+  -Xms24m -Xmx512m
   -XX:+UseSerialGC
   -XX:SharedArchiveFile=<Bundle>/Resources/engine/ccrec.jsa
   -Dorg.sqlite.lib.path=<Bundle>/Resources/engine/native

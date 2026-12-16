@@ -217,7 +217,7 @@ java [JVM options] -cp ccrec-engine.jar:~/.ccrec/drivers/* dev.ccrec.cli.Main da
 
 - **JVM 起動オプション**:
   ```text
-  -Xms24m -Xmx256m
+  -Xms24m -Xmx512m
   -XX:+UseSerialGC
   -XX:SharedArchiveFile=<Bundle>/Resources/engine/ccrec.jsa
   -Dorg.sqlite.lib.path=<Bundle>/Resources/engine/native
