@@ -17,7 +17,7 @@ enum BiometricLock {
             return true
         }
         return await withCheckedContinuation { continuation in
-            context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { success, _ in
+            context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { @Sendable success, _ in
                 continuation.resume(returning: success)
             }
         }

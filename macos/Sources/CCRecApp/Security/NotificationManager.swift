@@ -15,7 +15,9 @@ final class NotificationManager {
 
     func requestAuthorizationIfAvailable() {
         guard isAvailable else { return }
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        // Called on a queue of the system's own: without @Sendable it belongs to the main actor, and Swift
+        // ends the app when it is called elsewhere.
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { @Sendable _, _ in }
     }
 
     func notifyAlertIfNeeded(key: String, title: String, body: String) {

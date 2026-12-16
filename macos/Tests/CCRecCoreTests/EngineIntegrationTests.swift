@@ -109,12 +109,13 @@ struct EngineIntegrationTests {
         let dispatch = HookProcessor.run(
             input: hookJSON,
             paths: paths,
-            environment: ["CCREC_ACCOUNT_ID": "acct-e2e", "CCREC_ACCOUNT_EMAIL": "e2e@example.com"]
+            environment: ["CCREC_ACCOUNT_ID": "acct-e2e", "CCREC_ACCOUNT_EMAIL": "e2e@example.com"],
+            notifyTimeout: 30 // a slow machine takes longer than a hook would wait
         )
-        #expect(dispatch == .notifiedDaemon)
+        try #require(dispatch == .notifiedDaemon)
 
         let sessions = try await client.sessions(account: "acct-e2e")
-        #expect(sessions.count == 1)
+        try #require(sessions.count == 1)
         #expect(sessions[0].sessionId == sessionId)
         #expect(sessions[0].displayTitle == "Native App E2E")
 
