@@ -67,6 +67,7 @@ public actor EngineSupervisor {
     private var process: Process?
     private var stdinPipe: Pipe?
     private var client: EngineClient?
+    private var starting: Task<EngineClient, Error>?
     private var state: EngineState = .sleeping
     private var mode: EngineMode = .lowMemory
     private var idleSleepSeconds: TimeInterval = 600
@@ -122,7 +123,17 @@ public actor EngineSupervisor {
         if let client, let process, process.isRunning {
             return client
         }
+        // The engine takes a while to answer, and others may ask for it meanwhile: they wait for the same one.
+        if let starting {
+            return try await starting.value
+        }
+        let task = Task { try await launch() }
+        starting = task
+        defer { starting = nil }
+        return try await task.value
+    }
 
+    private func launch() async throws -> EngineClient {
         updateState(.starting)
         try paths.ensureHome()
 

@@ -62,7 +62,7 @@ struct SetupOptimizerView: View {
                 reportList
             }
             .padding(12)
-            .frame(minWidth: 290, idealWidth: 330, maxWidth: 400)
+            .frame(minWidth: 290, idealWidth: 330, maxWidth: 400, maxHeight: .infinity, alignment: .top)
             .background(CCRecTheme.surface)
 
             ScrollView {
@@ -78,6 +78,7 @@ struct SetupOptimizerView: View {
                     .frame(maxWidth: .infinity, minHeight: 260)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(CCRecTheme.canvas)
         }
         .onAppear {
