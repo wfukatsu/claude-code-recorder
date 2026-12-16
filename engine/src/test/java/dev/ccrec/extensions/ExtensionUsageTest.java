@@ -33,6 +33,8 @@ class ExtensionUsageTest {
   private final Map<String, List<MessageRecord>> messages = new HashMap<>();
   private final Map<String, String> contents = new HashMap<>();
   private final List<String> contentsRead = new ArrayList<>();
+  /** When the records added from here on happened; null for when their session started. */
+  private Long at;
 
   @Test
   void countsCallsAndNotResponses() {
@@ -193,10 +195,74 @@ class ExtensionUsageTest {
     session("old", NOW - 40 * DAY, NOW - 31 * DAY);
     skill("old", "main", "old");
     session("across", NOW - 40 * DAY, NOW - 2 * DAY);
+    at = NOW - 2 * DAY;
     skill("across", "main", "across");
     ExtensionUsage usage = usage(30);
     assertEquals(List.of("across"), usage.uses().stream().map(Use::name).toList());
     assertEquals(List.of("across"), usage.sessions().stream().map(SessionRecord::sessionId).toList());
+  }
+
+  @Test
+  void onlyWhatHappenedInThePeriodCounts() {
+    session("s1", NOW - 40 * DAY, NOW - DAY);
+    at = NOW - 35 * DAY;
+    skill("s1", "main", "before");
+    skill("s1", "main", "both");
+    response("s1", "main", "before", "m1");
+    context("s1", "instructions", "{\"files\":[{\"type\":\"User\",\"path\":\"/h/CLAUDE.md\"}]}");
+    at = NOW - 2 * DAY;
+    skill("s1", "main", "both");
+    response("s1", "main", null, "m2");
+    ExtensionUsage usage = usage(30);
+    assertEquals(List.of("both"), usage.uses().stream().map(Use::name).toList());
+    assertEquals(1, usage.uses().get(0).count());
+    assertEquals(NOW - 2 * DAY, usage.uses().get(0).lastAt());
+    assertEquals(Map.of("s1", 1), usage.uses().get(0).sessions());
+    assertEquals(Set.of(Signal.TOOL_USE), usage.signals());
+    assertEquals(Set.of("both"), usage.spent().keySet());
+    assertEquals(NOW - 2 * DAY, usage.spent().get("both").path("lastAt").asLong());
+  }
+
+  @Test
+  void aResponseInThePeriodIsPutDownToTheSkillCalledBeforeIt() {
+    session("s1", NOW - 40 * DAY, NOW - DAY);
+    at = NOW - 35 * DAY;
+    skill("s1", "main", "tidy");
+    response("s1", "main", null, "m1");
+    at = NOW - 2 * DAY;
+    response("s1", "main", null, "m2");
+    ExtensionUsage usage = usage(30);
+    assertEquals(List.of(), usage.uses());
+    assertEquals(1, usage.spent().get("tidy").path("messages").asInt());
+  }
+
+  @Test
+  void aCopyOfACallMadeBeforeThePeriodIsNotCounted() {
+    session("s1", NOW - 40 * DAY, NOW - DAY);
+    at = NOW - 35 * DAY;
+    call("s1", "main", "Agent", "{\"subagent_type\":\"Explore\"}", "t1");
+    at = NOW - 2 * DAY;
+    call("s1", "a1", "Agent", "{\"subagent_type\":\"Explore\"}", "t1");
+    assertEquals(List.of(), usage(30).uses());
+  }
+
+  @Test
+  void aSessionResumedLatelyCountsHoweverManyStartedAfterIt() {
+    // As the store gives them: the last started first.
+    for (int i = 0; i < 3; i++) {
+      session("quiet" + i, NOW - (40 + i) * DAY);
+    }
+    session("resumed", NOW - 90 * DAY, NOW - DAY);
+    at = NOW - DAY;
+    skill("resumed", "main", "tidy");
+    ExtensionUsage usage = usage(30, 2);
+    assertEquals(List.of("tidy"), usage.uses().stream().map(Use::name).toList());
+    assertFalse(usage.capped());
+    assertEquals(List.of("resumed", "quiet0"), usage(0, 2).sessions().stream().map(SessionRecord::sessionId).toList());
+    assertTrue(usage(0, 2).capped());
+    JsonNode bySkill = SkillUsage.aggregate(store(), "me", 0, true, 2, Function.identity());
+    assertTrue(bySkill.path("capped").asBoolean());
+    assertEquals(2, bySkill.path("sessionsScanned").asInt());
   }
 
   @Test
@@ -304,7 +370,7 @@ class ExtensionUsageTest {
     contents.put(hash, text);
     list.add(
         new MessageRecord(
-            session, agent, list.size(), 0, "me", kind, subtype, sessions.get(session).startedAt(), null, null, messageId,
+            session, agent, list.size(), 0, "me", kind, subtype, at != null ? at : sessions.get(session).startedAt(), null, null, messageId,
             "claude-opus-5-5", tool, toolUseId, hash, text.length(), text.substring(0, Math.min(1000, text.length())), tokens,
             tokens, null, null, null, null, null, null, null, attributes));
   }

@@ -79,24 +79,19 @@ public final class SkillUsage {
     root.put("days", days);
     root.put("includeInferred", includeInferred);
     root.put("sessionsScanned", 0);
+    root.put("capped", false);
     ArrayNode skillsOut = root.putArray("skills");
     if (accountId == null || accountId.isBlank()) {
       return root;
     }
 
-    long cutoffMs = days <= 0 ? 0L : System.currentTimeMillis() - (long) days * 86_400_000L;
-    Tally tally = new Tally(accountId, includeInferred, store::content);
-    int scanned = 0;
-
-    for (SessionRecord session : store.sessions(accountId, maxSessions)) {
-      long lastActivity = session.endedAt() != null ? session.endedAt() : session.startedAt();
-      if (cutoffMs > 0 && lastActivity < cutoffMs) {
-        continue;
-      }
-      scanned++;
+    ActiveSessions active = ActiveSessions.of(store, accountId, days, maxSessions);
+    Tally tally = new Tally(accountId, includeInferred, active.since(), store::content);
+    for (SessionRecord session : active.sessions()) {
       tally.add(session, orderer.apply(store.usageMessages(session.sessionId())));
     }
-    root.put("sessionsScanned", scanned);
+    root.put("sessionsScanned", active.sessions().size());
+    root.put("capped", active.capped());
     tally.rows().forEach(skillsOut::add);
     return root;
   }
@@ -106,20 +101,24 @@ public final class SkillUsage {
 
     private final String accountId;
     private final boolean includeInferred;
+    private final long since;
     private final Function<String, Optional<String>> contents;
     private final Map<String, Bucket> buckets = new LinkedHashMap<>();
 
-    /** @param contents the whole text by content hash, for a tool call whose preview is cut short */
-    public Tally(String accountId, boolean includeInferred, Function<String, Optional<String>> contents) {
+    /**
+     * @param since responses before this are followed, to tell the skill of later ones, but not summed
+     * @param contents the whole text by content hash, for a tool call whose preview is cut short
+     */
+    public Tally(
+        String accountId, boolean includeInferred, long since, Function<String, Optional<String>> contents) {
       this.accountId = accountId;
       this.includeInferred = includeInferred;
+      this.since = since;
       this.contents = contents;
     }
 
     /** @param ordered the session's records, each agent's in the order it wrote them */
     public void add(SessionRecord session, List<MessageRecord> ordered) {
-      long lastActivity = session.endedAt() != null ? session.endedAt() : session.startedAt();
-
       // Pass 1: map message_id -> explicit attributes.skill (may live on any block of the message).
       Map<String, String> explicitByMessageId = new HashMap<>();
       for (MessageRecord m : ordered) {
@@ -145,6 +144,10 @@ public final class SkillUsage {
           continue;
         }
         if (m.messageId() != null && !countedMessageIds.add(m.messageId())) {
+          continue;
+        }
+        long at = m.ts() != null ? m.ts() : ActiveSessions.lastActivity(session);
+        if (at < since) {
           continue;
         }
 
@@ -189,11 +192,7 @@ public final class SkillUsage {
         b.cacheReadTokens += cr;
         b.cacheCreationTokens += cc;
         b.webCalls += ws + wf;
-        if (m.ts() != null && m.ts() > b.lastAt) {
-          b.lastAt = m.ts();
-        } else if (lastActivity > b.lastAt) {
-          b.lastAt = lastActivity;
-        }
+        b.lastAt = Math.max(b.lastAt, at);
 
         UsageRecord single =
             new UsageRecord(

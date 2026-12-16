@@ -234,6 +234,15 @@ struct UsageView: View {
                                 .font(.caption)
                         }
 
+                        if let usage = store.skillUsage, usage.capped {
+                            Text(l.t(
+                                "期間内のセッションが多いため、最後の活動が新しい \(usage.sessionsScanned) 件だけを集計しました。",
+                                "The period has too many sessions; only the \(usage.sessionsScanned) last active were counted."
+                            ))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        }
+
                         if store.isLoadingSkillUsage && store.skillUsage == nil {
                             ProgressView(l.t("スキル別使用量を集計中…", "Calculating usage by skill…"))
                                 .frame(maxWidth: .infinity, minHeight: 100)
@@ -301,8 +310,8 @@ struct UsageView: View {
                             }
 
                             Text(l.t(
-                                "厳密 = Claude Code の attributionSkill に基づく集計 / 補完 = Skill ツール呼び出し・スラッシュコマンドからターン単位で推定。推定使用料は Anthropic 公開価格による目安です。",
-                                "Strict = Claude Code attributionSkill; Inferred = turn-level fallback from Skill tool calls & slash commands. Estimated cost uses Anthropic list prices."
+                                "期間内の応答だけを集計します。厳密 = Claude Code の attributionSkill に基づく集計 / 補完 = Skill ツール呼び出し・スラッシュコマンドからターン単位で推定。推定使用料は Anthropic 公開価格による目安です。",
+                                "Only responses within the period count. Strict = Claude Code attributionSkill; Inferred = turn-level fallback from Skill tool calls & slash commands. Estimated cost uses Anthropic list prices."
                             ))
                             .font(.caption2)
                             .foregroundStyle(.secondary)

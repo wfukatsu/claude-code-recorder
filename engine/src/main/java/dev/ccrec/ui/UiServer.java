@@ -1310,7 +1310,7 @@ public final class UiServer implements AutoCloseable {
     if (currentAccountId == null) {
       return List.of();
     }
-    return store.sessions(currentAccountId, MAX_SESSIONS).stream()
+    return store.sessions(currentAccountId, Integer.MAX_VALUE).stream()
         .map(SessionRecord::projectPath)
         .filter(path -> path != null && !path.isBlank())
         .distinct()

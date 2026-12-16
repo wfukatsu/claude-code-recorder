@@ -214,8 +214,8 @@ struct ExtensionsView: View {
             }
             if usage.capped {
                 notes.append(l.t(
-                    "期間内のセッションが多いため、新しい \(usage.sessionsScanned) 件だけを集計しました。",
-                    "The period has too many sessions; only the latest \(usage.sessionsScanned) were counted."
+                    "期間内のセッションが多いため、最後の活動が新しい \(usage.sessionsScanned) 件だけを集計しました。",
+                    "The period has too many sessions; only the \(usage.sessionsScanned) last active were counted."
                 ))
             }
         }

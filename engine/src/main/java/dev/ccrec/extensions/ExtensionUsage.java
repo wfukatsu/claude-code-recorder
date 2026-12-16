@@ -3,6 +3,7 @@ package dev.ccrec.extensions;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.ccrec.cli.ActiveSessions;
 import dev.ccrec.cli.SessionSummary;
 import dev.ccrec.cli.SkillUsage;
 import dev.ccrec.model.MessageRecord;
@@ -25,8 +26,10 @@ import java.util.regex.Pattern;
  * How often the recordings show each extension in use, by the name it was called or the path it was
  * loaded from. It does not know what is installed.
  *
+ * <p>Of a session that began before the period, only what happened in the period counts.
+ *
  * @param spent what each skill cost, as the skill usage of the same period gives it
- * @param signals the kinds of record there were at all: without one, no use proves nothing
+ * @param signals the kinds of record the period has at all: without one, no use proves nothing
  * @param sessions the sessions looked at
  * @param capped whether the period has more sessions than were looked at
  */
@@ -82,17 +85,10 @@ public record ExtensionUsage(
     if (accountId == null || accountId.isBlank()) {
       return new ExtensionUsage(List.of(), Map.of(), Set.of(), List.of(), false);
     }
-    long cutoff = days <= 0 ? 0L : System.currentTimeMillis() - (long) days * 86_400_000L;
-    List<SessionRecord> newest = store.sessions(accountId, maxSessions + 1);
-    boolean capped = newest.size() > maxSessions && lastActivity(newest.get(maxSessions)) >= cutoff;
-    Counter counter = new Counter(store);
-    SkillUsage.Tally tally = new SkillUsage.Tally(accountId, true, store::content);
-    List<SessionRecord> scanned = new ArrayList<>();
-    for (SessionRecord session : newest.subList(0, Math.min(maxSessions, newest.size()))) {
-      if (lastActivity(session) < cutoff) {
-        continue;
-      }
-      scanned.add(session);
+    ActiveSessions active = ActiveSessions.of(store, accountId, days, maxSessions);
+    Counter counter = new Counter(store, active.since());
+    SkillUsage.Tally tally = new SkillUsage.Tally(accountId, true, active.since(), store::content);
+    for (SessionRecord session : active.sessions()) {
       List<MessageRecord> ordered = orderer.apply(store.usageMessages(session.sessionId()));
       tally.add(session, ordered);
       counter.add(session, ordered);
@@ -100,11 +96,7 @@ public record ExtensionUsage(
     Map<String, JsonNode> spent = new LinkedHashMap<>();
     tally.rows().forEach(row -> spent.put(row.path("skill").asText(), row));
     spent.remove(SkillUsage.NO_SKILL);
-    return new ExtensionUsage(counter.uses(), spent, counter.signals, scanned, capped);
-  }
-
-  static long lastActivity(SessionRecord session) {
-    return session.endedAt() != null ? session.endedAt() : session.startedAt();
+    return new ExtensionUsage(counter.uses(), spent, counter.signals, active.sessions(), active.capped());
   }
 
   private static final class Counter {
@@ -123,13 +115,16 @@ public record ExtensionUsage(
     private record Loaded(String path, boolean rule) {}
 
     private final RecordStore store;
+    private final long since;
     private final Map<Key, Sum> sums = new LinkedHashMap<>();
     private final Set<Signal> signals = EnumSet.noneOf(Signal.class);
     /** The same instructions start one session after another: each text is read and parsed once. */
     private final Map<String, List<Loaded>> loadedByHash = new HashMap<>();
 
-    Counter(RecordStore store) {
+    /** @param since what happened before this is followed, since a later use can depend on it, but not counted */
+    Counter(RecordStore store, long since) {
       this.store = store;
+      this.since = since;
     }
 
     List<Use> uses() {
@@ -147,14 +142,14 @@ public record ExtensionUsage(
       // A subagent's records can begin with a copy of the conversation it was started from.
       Set<String> calls = new HashSet<>();
       for (MessageRecord m : ordered) {
-        long at = m.ts() != null ? m.ts() : lastActivity(session);
+        long at = m.ts() != null ? m.ts() : ActiveSessions.lastActivity(session);
         String attributed = SkillUsage.extractExplicitSkill(m);
         if (attributed != null) {
           count(new Key(How.ATTRIBUTED, attributed, null), 0, at, session);
         }
         switch (m.kind()) {
           case "tool_use" -> {
-            signals.add(Signal.TOOL_USE);
+            signal(Signal.TOOL_USE, at);
             if (m.toolUseId() != null && !calls.add(m.toolUseId())) {
               continue;
             }
@@ -169,7 +164,7 @@ public record ExtensionUsage(
             }
           }
           case "user_prompt" -> {
-            signals.add(Signal.USER_PROMPT);
+            signal(Signal.USER_PROMPT, at);
             String command = SkillUsage.typedCommand(m);
             if (command != null && !command.isEmpty() && !SessionSummary.attributes(m).path("compact_summary").asBoolean(false)) {
               // Nothing said before a person's next command follows after it.
@@ -188,15 +183,15 @@ public record ExtensionUsage(
           }
           case "context" -> {
             if ("instructions".equals(m.subtype())) {
-              signals.add(Signal.INSTRUCTIONS);
+              signal(Signal.INSTRUCTIONS, at);
             } else if ("nested_memory".equals(m.subtype())) {
-              signals.add(Signal.NESTED_MEMORY);
+              signal(Signal.NESTED_MEMORY, at);
             } else {
               continue;
             }
             for (Loaded loaded : loaded(m)) {
               if (loaded.rule() && "instructions".equals(m.subtype())) {
-                signals.add(Signal.RULE_AT_START);
+                signal(Signal.RULE_AT_START, at);
               }
               count(new Key(loaded.rule() ? How.RULE : How.INSTRUCTIONS, null, loaded.path()), 1, at, session);
             }
@@ -229,7 +224,16 @@ public record ExtensionUsage(
       return waiting.size() == 1 ? waiting.remove(0) : null;
     }
 
+    private void signal(Signal signal, long at) {
+      if (at >= since) {
+        signals.add(signal);
+      }
+    }
+
     private void count(Key key, int times, long at, SessionRecord session) {
+      if (at < since) {
+        return;
+      }
       Sum sum = sums.computeIfAbsent(key, k -> new Sum());
       sum.count += times;
       sum.lastAt = Math.max(sum.lastAt, at);

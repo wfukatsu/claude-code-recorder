@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import dev.ccrec.cli.ActiveSessions;
 import dev.ccrec.content.ContentCodec;
 import dev.ccrec.extensions.ExtensionItem.Kind;
 import dev.ccrec.extensions.ExtensionUsage.How;
@@ -286,7 +287,7 @@ public final class ExtensionReport {
         ObjectNode of = sessionsNode.putObject(session.sessionId());
         of.put("title", session.title());
         of.put("startedAt", session.startedAt());
-        of.put("lastAt", ExtensionUsage.lastActivity(session));
+        of.put("lastAt", ActiveSessions.lastActivity(session));
         of.put("projectPath", session.projectPath());
       }
     }
