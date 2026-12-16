@@ -421,3 +421,153 @@ struct CCRecCoreTests {
         #expect(blocks.contains(.codeBlock(language: "text", code: "npm test -- payment")))
     }
 }
+
+@Suite("Extension List Tests")
+struct ExtensionListTests {
+    private static func item(
+        _ name: String, kind: String = "skill", scope: String = "personal", project: String? = nil,
+        enabled: String? = "enabled", installed: String? = "installed", description: String = "", plugin: String? = nil
+    ) -> String {
+        func text(_ value: String?) -> String { value.map { "\"\($0)\"" } ?? "null" }
+        return """
+        {"id":"\(kind)-\(name)-\(project ?? "")","kind":"\(kind)","name":"\(name)","description":"\(description)",
+         "scope":"\(scope)","project":\(text(project)),"installed":\(text(installed)),"enabled":\(text(enabled)),
+         "plugin":\(plugin.map { "{\"id\":\"\($0)\",\"version\":\"1\",\"projects\":[]}" } ?? "null"),"hiddenBy":[],"differsIn":[]}
+        """
+    }
+
+    private func rows(_ items: [String], usage: [String: String]? = nil) throws -> [ExtensionRow] {
+        let items = try JSONDecoder().decode([ExtensionItem].self, from: Data("[\(items.joined(separator: ","))]".utf8))
+        return items.map { item in
+            ExtensionRow(
+                item: item,
+                use: usage.map { usage in
+                    ExtensionUse(
+                        usage: usage[item.name].flatMap(ExtensionUsageState.init(rawValue:)) ?? .none,
+                        count: 1, lastAt: 5, sessions: []
+                    )
+                }
+            )
+        }
+    }
+
+    @Test("Enabled items without any recorded use come first, and nothing else does")
+    func candidatesFirst() throws {
+        let rows = try rows(
+            [
+                Self.item("a-open", kind: "rule"),
+                Self.item("b-off", enabled: "disabled"),
+                Self.item("c-recorded", enabled: nil, installed: "recorded"),
+                Self.item("d-hidden", enabled: "hidden"),
+                Self.item("e-used"),
+                Self.item("y-idle", kind: "agent"),
+                Self.item("z-idle"),
+            ],
+            usage: ["a-open": "undecidable", "c-recorded": "used", "e-used": "used"]
+        )
+        let sorted = ExtensionListQuery().apply(to: rows)
+        #expect(sorted.map(\.item.name) == ["z-idle", "y-idle", "b-off", "c-recorded", "d-hidden", "e-used", "a-open"])
+        #expect(sorted.prefix(3).map(\.isCandidate) == [true, true, false])
+    }
+
+    @Test("Before the usage is known the order is by kind and name")
+    func orderBeforeUsage() throws {
+        let rows = try rows([Self.item("b", kind: "agent"), Self.item("B"), Self.item("a"), Self.item("c", kind: "command")])
+        #expect(ExtensionListQuery().apply(to: rows).map(\.item.name) == ["a", "B", "c", "b"])
+    }
+
+    @Test("Search looks at names and descriptions whatever the case")
+    func search() throws {
+        let rows = try rows([Self.item("Tidy"), Self.item("other", description: "makes it TIDY"), Self.item("none")])
+        var query = ExtensionListQuery()
+        query.search = " tidy "
+        #expect(query.apply(to: rows).map(\.item.name) == ["other", "Tidy"])
+    }
+
+    @Test("Filters combine, each on its own state")
+    func filters() throws {
+        let rows = try rows(
+            [
+                Self.item("idle"), Self.item("used"), Self.item("off", enabled: "disabled"),
+                Self.item("gone", enabled: nil, installed: "recorded"), Self.item("rule", kind: "rule"),
+            ],
+            usage: ["used": "used", "gone": "used"]
+        )
+        var query = ExtensionListQuery()
+        query.installed = .installed
+        query.enabled = .enabled
+        query.usage = ExtensionUsageState.none
+        #expect(query.apply(to: rows).map(\.item.name) == ["idle", "rule"])
+        query.kind = .rule
+        #expect(query.apply(to: rows).map(\.item.name) == ["rule"])
+        #expect(query.isFiltering)
+        query = ExtensionListQuery()
+        query.installed = .recorded
+        #expect(query.apply(to: rows).map(\.item.name) == ["gone"])
+        query.clear()
+        #expect(query == ExtensionListQuery())
+        #expect(!query.isFiltering)
+    }
+
+    @Test("One project, or one plugin, can be picked")
+    func scopesAndSources() throws {
+        let rows = try rows([
+            Self.item("mine"),
+            Self.item("shop", scope: "project", project: "/w/shop"),
+            Self.item("blog", scope: "project", project: "/w/blog"),
+            Self.item("kit:x", scope: "plugin", plugin: "kit@m"),
+        ])
+        var query = ExtensionListQuery()
+        query.scope = .project("/w/shop")
+        #expect(query.apply(to: rows).map(\.item.name) == ["shop"])
+        query.scope = .scope(.project)
+        #expect(query.apply(to: rows).map(\.item.name) == ["blog", "shop"])
+        query = ExtensionListQuery()
+        query.source = .plugin("kit@m")
+        #expect(query.apply(to: rows).map(\.item.name) == ["kit:x"])
+        query.source = .own
+        #expect(query.apply(to: rows).map(\.item.name) == ["blog", "mine", "shop"])
+        #expect(ExtensionListQuery.projects(in: rows) == ["/w/blog", "/w/shop"])
+        #expect(ExtensionListQuery.plugins(in: rows) == ["kit@m"])
+    }
+
+    @Test("A value this version does not know is unknown, not an error")
+    func unknownValues() throws {
+        let item = try #require(try rows([Self.item("x", kind: "hologram", scope: "galaxy", enabled: "perhaps")]).first?.item)
+        #expect(item.kind == .unknown)
+        #expect(item.scope == .unknown)
+        #expect(item.enabled == .unknown)
+        let usage = try JSONDecoder().decode(
+            ExtensionUsageResponse.self,
+            from: Data(#"""
+            {"days":0,"sessionsScanned":1,"capped":false,"waiting":0,"deleted":0,"notInstalledReason":"new_reason","items":[],
+             "usage":{"a":{"usage":"hummed","count":0,"lastAt":null,"sessions":[]}},"sessions":{}}
+            """#.utf8)
+        )
+        #expect(usage.usage["a"]?.usage == .unknown)
+        #expect(usage.notInstalledReason == .unknown)
+    }
+
+    @Test("Items only the recordings know are joined with the list")
+    func join() throws {
+        let list = try JSONDecoder().decode(
+            ExtensionListResponse.self,
+            from: Data("{\"unreadable\":0,\"notInstalledReason\":null,\"items\":[\(Self.item("a"))]}".utf8)
+        )
+        let usage = try JSONDecoder().decode(
+            ExtensionUsageResponse.self,
+            from: Data("""
+            {"days":0,"sessionsScanned":1,"capped":false,"waiting":0,"deleted":0,"notInstalledReason":null,
+             "items":[{"id":"r","kind":"agent","name":"Explore","path":null,"installed":"recorded"}],
+             "usage":{"skill-a-":{"usage":"none","count":0,"lastAt":null,"sessions":[]},
+                      "r":{"usage":"used","count":2,"lastAt":9,"sessions":[{"id":"s1","count":2}]}},"sessions":{}}
+            """.utf8)
+        )
+        #expect(ExtensionRow.join(list: list, usage: nil).map(\.use) == [nil])
+        let rows = ExtensionRow.join(list: list, usage: usage)
+        #expect(rows.map(\.item.name) == ["a", "Explore"])
+        #expect(rows[0].use?.usage == ExtensionUsageState.none)
+        #expect(rows[1].use?.count == 2)
+        #expect(rows[1].item.enabled == nil)
+    }
+}

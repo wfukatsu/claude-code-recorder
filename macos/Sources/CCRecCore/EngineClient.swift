@@ -21,6 +21,8 @@ public enum EngineClientError: Error, LocalizedError, Sendable {
 public actor EngineClient {
     private let endpoint: DaemonEndpoint
     private let session: URLSession
+    /// For the one request that reads every recorded session.
+    private let patientSession: URLSession
     private let decoder = JSONDecoder()
 
     public init(endpoint: DaemonEndpoint, timeout: TimeInterval = 15) {
@@ -31,6 +33,9 @@ public actor EngineClient {
         config.httpShouldSetCookies = false
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         self.session = URLSession(configuration: config)
+        config.timeoutIntervalForRequest = 300
+        config.timeoutIntervalForResource = 300
+        self.patientSession = URLSession(configuration: config)
     }
 
     public func health() async throws -> HealthResponse {
@@ -42,10 +47,7 @@ public actor EngineClient {
     }
 
     public func sessions(account: String? = nil, limit: Int = 200) async throws -> [SessionItem] {
-        var items = [URLQueryItem(name: "limit", value: String(limit))]
-        if let account, !account.isEmpty {
-            items.append(URLQueryItem(name: "account", value: account))
-        }
+        let items = [URLQueryItem(name: "limit", value: String(limit))] + accountItem(account)
         return try await get("/api/sessions", query: items)
     }
 
@@ -136,10 +138,7 @@ public actor EngineClient {
     }
 
     public func crossSessionNetwork(account: String? = nil, days: Int = 30) async throws -> CrossSessionNetworkResponse {
-        var items = [URLQueryItem(name: "days", value: String(days))]
-        if let account, !account.isEmpty {
-            items.append(URLQueryItem(name: "account", value: account))
-        }
+        let items = [URLQueryItem(name: "days", value: String(days))] + accountItem(account)
         return try await get("/api/network/summary", query: items)
     }
 
@@ -193,14 +192,30 @@ public actor EngineClient {
     }
 
     public func usageBySkill(account: String? = nil, days: Int = 30, includeInferred: Bool = true) async throws -> SkillUsageResponse {
-        var items = [
+        let items = [
             URLQueryItem(name: "days", value: String(days)),
             URLQueryItem(name: "inferred", value: includeInferred ? "1" : "0"),
-        ]
-        if let account, !account.isEmpty {
-            items.append(URLQueryItem(name: "account", value: account))
-        }
+        ] + accountItem(account)
         return try await get("/api/usage/by-skill", query: items)
+    }
+
+    public func extensions(account: String? = nil) async throws -> ExtensionListResponse {
+        try await get("/api/extensions", query: accountItem(account))
+    }
+
+    public func extensionUsage(account: String? = nil, days: Int) async throws -> ExtensionUsageResponse {
+        let items = [URLQueryItem(name: "days", value: String(days))] + accountItem(account)
+        return try await get("/api/extensions/usage", query: items, over: patientSession)
+    }
+
+    public func extensionDetail(id: String, account: String? = nil) async throws -> ExtensionDetail {
+        try await get(
+            "/api/extensions/detail", query: [URLQueryItem(name: "id", value: id)] + accountItem(account))
+    }
+
+    private func accountItem(_ account: String?) -> [URLQueryItem] {
+        guard let account, !account.isEmpty else { return [] }
+        return [URLQueryItem(name: "account", value: account)]
     }
 
     public func coachAnalyzeRaw(_ request: CoachAnalyzeRequest) async throws -> Data {
@@ -270,8 +285,10 @@ public actor EngineClient {
 
     // MARK: - Transport
 
-    private func get<T: Decodable>(_ path: String, query: [URLQueryItem] = []) async throws -> T {
-        let data = try await send(method: "GET", path: path, query: query, body: nil)
+    private func get<T: Decodable>(
+        _ path: String, query: [URLQueryItem] = [], over session: URLSession? = nil
+    ) async throws -> T {
+        let data = try await send(method: "GET", path: path, query: query, body: nil, over: session)
         do {
             return try decoder.decode(T.self, from: data)
         } catch {
@@ -289,7 +306,9 @@ public actor EngineClient {
         }
     }
 
-    private func send(method: String, path: String, query: [URLQueryItem], body: Data?) async throws -> Data {
+    private func send(
+        method: String, path: String, query: [URLQueryItem], body: Data?, over other: URLSession? = nil
+    ) async throws -> Data {
         var components = URLComponents()
         components.scheme = "http"
         components.host = "127.0.0.1"
@@ -308,7 +327,7 @@ public actor EngineClient {
             request.httpBody = body
             request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
         }
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await (other ?? session).data(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw EngineClientError.httpError(statusCode: 0, message: "Non-HTTP response")
         }

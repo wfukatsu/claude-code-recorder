@@ -1,5 +1,6 @@
 package dev.ccrec.store;
 
+import com.scalar.db.api.ConditionBuilder;
 import com.scalar.db.api.Delete;
 import com.scalar.db.api.DistributedStorage;
 import com.scalar.db.api.DistributedTransaction;
@@ -849,16 +850,38 @@ public final class ScalarDbRecordStore implements RecordStore {
 
   @Override
   public List<MessageRecord> messages(String sessionId) {
+    return messages(
+        Scan.newBuilder()
+            .namespace(NS)
+            .table(MESSAGES)
+            .partitionKey(Key.ofText("session_id", sessionId))
+            .build());
+  }
+
+  @Override
+  public List<MessageRecord> usageMessages(String sessionId) {
+    return messages(
+        Scan.newBuilder()
+            .namespace(NS)
+            .table(MESSAGES)
+            .partitionKey(Key.ofText("session_id", sessionId))
+            .where(ConditionBuilder.column("kind").isEqualToText("tool_use"))
+            .or(ConditionBuilder.column("kind").isEqualToText("user_prompt"))
+            .or(ConditionBuilder.column("kind").isEqualToText("user_meta"))
+            .or(ConditionBuilder.column("kind").isEqualToText("thinking"))
+            .or(ConditionBuilder.column("kind").isLikeText("assistant%"))
+            .or(ConditionBuilder.column("subtype").isEqualToText("instructions"))
+            .or(ConditionBuilder.column("subtype").isEqualToText("nested_memory"))
+            .or(ConditionBuilder.column("input_tokens").isNotNullBigInt())
+            .or(ConditionBuilder.column("output_tokens").isNotNullBigInt())
+            .build());
+  }
+
+  private List<MessageRecord> messages(Scan scan) {
     return read(
         tx -> {
           List<MessageRecord> messages = new ArrayList<>();
-          for (Result r :
-              tx.scan(
-                  Scan.newBuilder()
-                      .namespace(NS)
-                      .table(MESSAGES)
-                      .partitionKey(Key.ofText("session_id", sessionId))
-                      .build())) {
+          for (Result r : tx.scan(scan)) {
             messages.add(
                 new MessageRecord(
                     r.getText("session_id"),

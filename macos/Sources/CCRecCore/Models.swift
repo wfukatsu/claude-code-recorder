@@ -524,6 +524,177 @@ public struct SkillUsageResponse: Codable, Equatable, Sendable {
     public let skills: [SkillUsageRow]
 }
 
+// MARK: - Extensions of Claude Code
+
+/// A fixed set of words the engine sends. One that a later engine adds becomes `unknown`.
+public protocol EngineWord: RawRepresentable, Codable, Hashable, Sendable where RawValue == String {
+    static var unknown: Self { get }
+}
+
+extension EngineWord {
+    public init(from decoder: Decoder) throws {
+        self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+    }
+}
+
+public enum ExtensionKind: String, EngineWord, CaseIterable {
+    case skill, command, rule, instructions, agent, unknown
+}
+
+public enum ExtensionScope: String, EngineWord {
+    case personal, project, plugin, unknown
+}
+
+public enum ExtensionInstalled: String, EngineWord {
+    case installed, recorded, unknown
+}
+
+public enum ExtensionEnabled: String, EngineWord {
+    case enabled, disabled, hidden, unknown
+}
+
+public enum ExtensionReason: String, EngineWord {
+    case skillOverride = "skill_override"
+    case pluginDisabled = "plugin_disabled"
+    case pluginNotListed = "plugin_not_listed"
+    case agentDenied = "agent_denied"
+    case excluded
+    case sameNameSkill = "same_name_skill"
+    case sameName = "same_name"
+    case claudeMdFirst = "claude_md_first"
+    case settingsUnreadable = "settings_unreadable"
+    case unknown
+}
+
+public enum ExtensionUsageState: String, EngineWord {
+    case used
+    case usedUncounted = "used_uncounted"
+    case loaded
+    case none
+    case undecidable
+    case unknown
+}
+
+/// Why the engine says nothing of what is installed.
+public enum NotInstalledReason: String, EngineWord {
+    case otherAccount = "other_account"
+    case unknownAccount = "unknown_account"
+    case unknown
+}
+
+public struct ExtensionPlugin: Codable, Equatable, Sendable {
+    public let id: String
+    public let version: String?
+    public let projects: [String]
+}
+
+public struct ExtensionItem: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let kind: ExtensionKind
+    public let name: String
+    public let otherName: String?
+    public let description: String?
+    public let path: String?
+    public let scope: ExtensionScope?
+    public let project: String?
+    public let plugin: ExtensionPlugin?
+    /// nil, like `enabled`, when the recordings are another account's.
+    public let installed: ExtensionInstalled?
+    public let enabled: ExtensionEnabled?
+    public let reason: ExtensionReason?
+    public let setting: String?
+    public let hiddenBy: [String]?
+    public let differsIn: [String]?
+}
+
+public struct ExtensionListResponse: Codable, Equatable, Sendable {
+    public let items: [ExtensionItem]
+    public let unreadable: Int
+    public let notInstalledReason: NotInstalledReason?
+}
+
+public struct ExtensionSessionUse: Codable, Equatable, Sendable {
+    public let id: String
+    public let count: Int
+}
+
+/// Uses that were of this item or of another one of its name.
+public struct ExtensionAmbiguousUse: Codable, Equatable, Sendable {
+    public let count: Int
+    public let lastAt: Int64?
+    public let sessions: [ExtensionSessionUse]
+}
+
+public struct ExtensionSpent: Codable, Equatable, Sendable {
+    public let estCostUsd: Double?
+    public let hasUnpricedModel: Bool
+    public let attributedMessages: Int64
+    public let inferredMessages: Int64
+}
+
+public struct ExtensionUse: Codable, Equatable, Sendable {
+    public let usage: ExtensionUsageState
+    public let count: Int
+    public let lastAt: Int64?
+    public let sessions: [ExtensionSessionUse]
+    public let ambiguous: ExtensionAmbiguousUse?
+    public let spent: ExtensionSpent?
+    /// What the skill cost cannot be told from what others of its name did.
+    public let spentShared: Bool?
+
+    public init(
+        usage: ExtensionUsageState, count: Int, lastAt: Int64?, sessions: [ExtensionSessionUse],
+        ambiguous: ExtensionAmbiguousUse? = nil, spent: ExtensionSpent? = nil, spentShared: Bool? = nil
+    ) {
+        self.usage = usage
+        self.count = count
+        self.lastAt = lastAt
+        self.sessions = sessions
+        self.ambiguous = ambiguous
+        self.spent = spent
+        self.spentShared = spentShared
+    }
+}
+
+public struct ExtensionUsageSession: Codable, Equatable, Sendable {
+    public let title: String?
+    public let startedAt: Int64
+    public let lastAt: Int64
+    public let projectPath: String?
+}
+
+public struct ExtensionUsageResponse: Codable, Equatable, Sendable {
+    public let days: Int
+    public let sessionsScanned: Int
+    /// The period has more sessions than the engine reads at once.
+    public let capped: Bool
+    /// Sessions of this Mac that are not ingested yet.
+    public let waiting: Int
+    /// Sessions deleted since the period began; they may have been in it.
+    public let deleted: Int
+    public let notInstalledReason: NotInstalledReason?
+    /// Items the list does not have: only recorded, or found through the recordings.
+    public let items: [ExtensionItem]
+    public let usage: [String: ExtensionUse]
+    public let sessions: [String: ExtensionUsageSession]
+}
+
+public struct ExtensionFile: Codable, Equatable, Identifiable, Sendable {
+    public let path: String
+    public let bytes: Int64
+    public var id: String { path }
+}
+
+public struct ExtensionDetail: Codable, Equatable, Sendable {
+    public let item: ExtensionItem
+    public let body: String
+    public let cut: Bool
+    public let appliesTo: [String]
+    public let importedBy: String?
+    public let files: [ExtensionFile]?
+    public let moreFiles: Bool?
+}
+
 // MARK: - Prompt Coach Analysis
 
 public struct CoachAnalyzeRequest: Encodable, Equatable, Sendable {

@@ -47,7 +47,9 @@ public struct EngineRuntime: Sendable {
         var args: [String] = []
         args.append("-Djava.awt.headless=true")
         if daemonSizing {
-            args.append(contentsOf: ["-Xms24m", "-Xmx256m", "-XX:+UseSerialGC"])
+            // Screens that read whole sessions hold one in memory at a time, and a session of tens of
+            // thousands of records takes a quarter of a gigabyte.
+            args.append(contentsOf: ["-Xms24m", "-Xmx512m", "-XX:+UseSerialGC"])
         }
         if let nativeLibDir {
             args.append("-Dorg.sqlite.lib.path=\(nativeLibDir.path)")

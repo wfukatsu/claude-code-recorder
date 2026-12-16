@@ -211,18 +211,22 @@ All existing `UiServer` endpoints (`/api/accounts`, `/api/sessions`, `/api/sessi
 | `POST /api/maintenance/vacuum` | Run SQLite `VACUUM` | Acquires `IngestLock`; returns `400` for non-SQLite backends |
 | `GET /api/network/summary` | Cross-session external communication summary | Powers the global audit view (`account`, `days`) |
 | `GET /api/usage/by-skill` | Token usage and estimated USD cost by skill | Hybrid attribution (`attributionSkill` + inferred `Skill` tool/slash command fallback; `account`, `days`, `inferred=1\|0`) |
+| `GET /api/extensions` | Installed skills, commands, rules, CLAUDE.md files and subagents with their state | Read from Claude Code's folders at each request, kept in memory only; nothing of this Mac for another account (`account`) |
+| `GET /api/extensions/usage` | Recorded use of each of them, and items only the recordings have | Reads every session of the period, so it comes after the list; the client waits up to 300 s (`account`, `days`) |
+| `GET /api/extensions/detail` | One item with its text | Takes the `id` of a listed item, never a path |
 | `POST /api/coach/analyze` | Quantitative `prompt-coach` analysis JSON | Read-only session analysis with secret masking and baseline comparison for in-app review execution |
 
 ### 5.3 JVM Tuning and Lifecycle Modes
 
 - **JVM flags**:
   ```text
-  -Xms24m -Xmx256m
+  -Xms24m -Xmx512m
   -XX:+UseSerialGC
   -XX:SharedArchiveFile=<Bundle>/Resources/engine/ccrec.jsa
   -Dorg.sqlite.lib.path=<Bundle>/Resources/engine/native
   -Djava.awt.headless=true
   ```
+  - 512 MB is a ceiling, not what is in use: totals over all sessions hold one whole session at a time, and a session can have tens of thousands of records.
   - `SerialGC` minimizes thread and RSS overhead for small heaps.
   - `AppCDS` brings on-demand startup time down to **~300–500 ms**.
   - `java.awt.headless=true` prevents the JVM from spawning a Dock icon.
@@ -313,8 +317,10 @@ In addition to `CCREC_DISABLE=1`, if `~/.ccrec/paused` exists, `ccrec hook` exit
 │ ▸ Usage      │  - Sessions: Sortable Table ⇄ Detail (5 tabs)           │
 │ ▸ Network    │  - Usage: Swift Charts + Model / Project breakdowns     │
 │ ▸ Coach      │  - Network: Cross-session outbound destination audit    │
-│ ▸ Status     │  - Coach: prompt-coach reports & trend charts           │
-│              │  - Status: Doctor checks + Queue + Live ingest log      │
+│ ▸ DB Purge   │  - Coach: prompt-coach reports & trend charts           │
+│ ▸ Status     │  - Database Purge: Range selection with a dry run       │
+│ ▸ Extensions │  - Status: Doctor checks + Queue + Live ingest log      │
+│              │  - Extensions: Sortable Table ⇄ Detail                  │
 │ ──────────── │                                                         │
 │ Account ▾    │                                                         │
 │ [alice@...]  │                                                         │
@@ -337,6 +343,9 @@ In addition to `CCREC_DISABLE=1`, if `~/.ccrec/paused` exists, `ccrec hook` exit
 6. **Status & Diagnostics (Doctor)**:
    - Live health checklist matching `ccrec doctor` with one-click repair buttons (Install Hooks, Ingest Now, Reveal Bad Queue, Install CLI).
    - Active hook spool table and trailing 60-line ingest log viewer.
+7. **Extensions**:
+   - Lists Claude Code's skills, commands, rules, CLAUDE.md files and subagents with three separate states: installed, enabled, used. What is enabled and has no recorded use comes first. Search, filters and column sorting.
+   - The list appears first and the usage follows. The detail pane shows the text, the reason for the state, the use, and the sessions, which open on a click. Read-only. [What the states mean](reference.md#extensions-of-claude-code).
 
 ### 7.4 Settings Window (`Settings` / `Cmd+,`)
 
@@ -361,7 +370,7 @@ In addition to `CCREC_DISABLE=1`, if `~/.ccrec/paused` exists, `ccrec hook` exit
 |---|---|
 | `⌘K` | Focus session search |
 | `⌘F` | Find within open session |
-| `⌘1` – `⌘5` | Switch sidebar section (Sessions / Usage / Network / Coach / Status) |
+| `⌘1` – `⌘7` | Switch sidebar section (Sessions / Usage / Network / Coach / Database Purge / Status / Extensions) |
 | `⌘R` | Refresh view / inspect queue |
 | `⇧⌘E` | Export selected session as Markdown |
 | `⌘⌫` | Delete selected session(s) (with confirmation) |

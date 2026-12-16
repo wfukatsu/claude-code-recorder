@@ -157,6 +157,13 @@ public actor EngineSupervisor {
         proc.standardError = errPipe
 
         do {
+            // The engine reads files in the projects, and those in iCloud Drive may not be on this
+            // Mac. Reading one would download it and wait, for minutes or without end; with this
+            // policy, which a new process takes over from its parent, the read fails at once.
+            let policy = getiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_PROCESS)
+            setiopolicy_np(
+                IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_PROCESS, IOPOL_MATERIALIZE_DATALESS_FILES_OFF)
+            defer { setiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_PROCESS, policy) }
             try proc.run()
         } catch {
             updateState(.failed(error.localizedDescription))

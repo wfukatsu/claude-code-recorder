@@ -16,8 +16,10 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -72,7 +74,7 @@ public final class SkillUsage {
       int days,
       boolean includeInferred,
       int maxSessions,
-      java.util.function.Function<List<MessageRecord>, List<MessageRecord>> orderer) {
+      Function<List<MessageRecord>, List<MessageRecord>> orderer) {
     ObjectNode root = JSON.createObjectNode();
     root.put("days", days);
     root.put("includeInferred", includeInferred);
@@ -83,7 +85,7 @@ public final class SkillUsage {
     }
 
     long cutoffMs = days <= 0 ? 0L : System.currentTimeMillis() - (long) days * 86_400_000L;
-    Map<String, Bucket> buckets = new LinkedHashMap<>();
+    Tally tally = new Tally(accountId, includeInferred, store::content);
     int scanned = 0;
 
     for (SessionRecord session : store.sessions(accountId, maxSessions)) {
@@ -92,7 +94,31 @@ public final class SkillUsage {
         continue;
       }
       scanned++;
-      List<MessageRecord> ordered = orderer.apply(store.messages(session.sessionId()));
+      tally.add(session, orderer.apply(store.usageMessages(session.sessionId())));
+    }
+    root.put("sessionsScanned", scanned);
+    tally.rows().forEach(skillsOut::add);
+    return root;
+  }
+
+  /** What each skill spent, summed over the sessions given to it one by one. */
+  public static final class Tally {
+
+    private final String accountId;
+    private final boolean includeInferred;
+    private final Function<String, Optional<String>> contents;
+    private final Map<String, Bucket> buckets = new LinkedHashMap<>();
+
+    /** @param contents the whole text by content hash, for a tool call whose preview is cut short */
+    public Tally(String accountId, boolean includeInferred, Function<String, Optional<String>> contents) {
+      this.accountId = accountId;
+      this.includeInferred = includeInferred;
+      this.contents = contents;
+    }
+
+    /** @param ordered the session's records, each agent's in the order it wrote them */
+    public void add(SessionRecord session, List<MessageRecord> ordered) {
+      long lastActivity = session.endedAt() != null ? session.endedAt() : session.startedAt();
 
       // Pass 1: map message_id -> explicit attributes.skill (may live on any block of the message).
       Map<String, String> explicitByMessageId = new HashMap<>();
@@ -112,7 +138,7 @@ public final class SkillUsage {
       for (MessageRecord m : ordered) {
         String agent = m.agentId() != null ? m.agentId() : MessageRecord.MAIN_AGENT;
         if (includeInferred) {
-          updateInferredSkill(m, agent, store, activeInferredByAgent);
+          updateInferredSkill(m, agent, contents, activeInferredByAgent);
         }
 
         if (!carriesUsage(m)) {
@@ -194,39 +220,44 @@ public final class SkillUsage {
       }
     }
 
-    List<Bucket> sorted = new ArrayList<>(buckets.values());
-    sorted.sort(
-        Comparator.comparing((Bucket b) -> NO_SKILL.equals(b.skill))
-            .thenComparing(Comparator.comparingDouble((Bucket b) -> b.estCostUsd).reversed())
-            .thenComparing(Comparator.comparingLong((Bucket b) -> b.outputTokens).reversed())
-            .thenComparing(b -> b.skill));
+    /** One row per skill, the dearest first and {@link #NO_SKILL} last. */
+    public List<ObjectNode> rows() {
+      List<Bucket> sorted = new ArrayList<>(buckets.values());
+      sorted.sort(
+          Comparator.comparing((Bucket b) -> NO_SKILL.equals(b.skill))
+              .thenComparing(Comparator.comparingDouble((Bucket b) -> b.estCostUsd).reversed())
+              .thenComparing(Comparator.comparingLong((Bucket b) -> b.outputTokens).reversed())
+              .thenComparing(b -> b.skill));
 
-    root.put("sessionsScanned", scanned);
-    for (Bucket b : sorted) {
-      ObjectNode row = skillsOut.addObject();
-      row.put("skill", b.skill);
-      row.put("sessions", b.sessions.size());
-      row.put("messages", b.messages);
-      row.put("attributedMessages", b.attributedMessages);
-      row.put("inferredMessages", b.inferredMessages);
-      row.put("inputTokens", b.inputTokens);
-      row.put("outputTokens", b.outputTokens);
-      row.put("thinkingTokens", b.thinkingTokens);
-      row.put("cacheReadTokens", b.cacheReadTokens);
-      row.put("cacheCreationTokens", b.cacheCreationTokens);
-      row.put("webCalls", b.webCalls);
-      if (b.hasPricedModel) {
-        row.put("estCostUsd", b.estCostUsd);
-      } else {
-        row.putNull("estCostUsd");
+      List<ObjectNode> rows = new ArrayList<>();
+      for (Bucket b : sorted) {
+        ObjectNode row = JSON.createObjectNode();
+        row.put("skill", b.skill);
+        row.put("sessions", b.sessions.size());
+        row.put("messages", b.messages);
+        row.put("attributedMessages", b.attributedMessages);
+        row.put("inferredMessages", b.inferredMessages);
+        row.put("inputTokens", b.inputTokens);
+        row.put("outputTokens", b.outputTokens);
+        row.put("thinkingTokens", b.thinkingTokens);
+        row.put("cacheReadTokens", b.cacheReadTokens);
+        row.put("cacheCreationTokens", b.cacheCreationTokens);
+        row.put("webCalls", b.webCalls);
+        if (b.hasPricedModel) {
+          row.put("estCostUsd", b.estCostUsd);
+        } else {
+          row.putNull("estCostUsd");
+        }
+        row.put("hasUnpricedModel", b.hasUnpricedModel);
+        row.put("lastAt", b.lastAt);
+        rows.add(row);
       }
-      row.put("hasUnpricedModel", b.hasUnpricedModel);
-      row.put("lastAt", b.lastAt);
+      return rows;
     }
-    return root;
   }
 
-  private static String extractExplicitSkill(MessageRecord m) {
+  /** The skill Claude Code itself put a response down to, or null. */
+  public static String extractExplicitSkill(MessageRecord m) {
     JsonNode attrs = SessionSummary.attributes(m);
     if (attrs.path("skill").isTextual()) {
       String s = attrs.path("skill").asText().strip();
@@ -237,24 +268,55 @@ public final class SkillUsage {
     return null;
   }
 
+  /**
+   * The skill a {@code Skill} tool call names.
+   *
+   * @return null when the record is no such call; empty when the call names none
+   */
+  public static String calledSkill(MessageRecord m, Function<String, Optional<String>> contents) {
+    if (!"tool_use".equals(m.kind()) || !"skill".equalsIgnoreCase(m.toolName())) {
+      return null;
+    }
+    try {
+      JsonNode node = JSON.readTree(fullText(m, contents));
+      String name = node.path("skill").asText("");
+      return normalizeSkillName(name.isEmpty() ? node.path("name").asText("") : name);
+    } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+      return "";
+    }
+  }
+
+  /**
+   * The command a prompt consists of, without its slash.
+   *
+   * @return null when the record is no such prompt; empty when the command is Claude Code's own
+   */
+  public static String typedCommand(MessageRecord m) {
+    if (!"user_prompt".equals(m.kind()) || m.preview() == null) {
+      return null;
+    }
+    Matcher command = COMMAND_TAG.matcher(m.preview());
+    if (!command.find()) {
+      return null;
+    }
+    String name = normalizeSkillName(command.group(1));
+    return BUILTIN_COMMANDS.contains(name.toLowerCase(java.util.Locale.ROOT)) ? "" : name;
+  }
+
+  /** A record's text: its preview, or the stored text when the preview is cut short. */
+  public static String fullText(MessageRecord m, Function<String, Optional<String>> contents) {
+    String preview = m.preview() == null ? "" : m.preview();
+    return m.contentHash() != null && m.contentBytes() > preview.length()
+        ? contents.apply(m.contentHash()).orElse(preview)
+        : preview;
+  }
+
   private static void updateInferredSkill(
-      MessageRecord m, String agent, RecordStore store, Map<String, String> activeByAgent) {
-    if ("tool_use".equals(m.kind()) && ("Skill".equals(m.toolName()) || "skill".equalsIgnoreCase(String.valueOf(m.toolName())))) {
-      String input = m.preview() == null ? "" : m.preview();
-      if (m.contentHash() != null && m.contentBytes() > input.length()) {
-        input = store.content(m.contentHash()).orElse(input);
-      }
-      try {
-        JsonNode node = JSON.readTree(input);
-        String name = node.path("skill").asText("");
-        if (name.isEmpty()) {
-          name = node.path("name").asText("");
-        }
-        if (!name.isBlank()) {
-          activeByAgent.put(agent, normalizeSkillName(name));
-        }
-      } catch (Exception ignored) {
-        // Non-JSON tool input.
+      MessageRecord m, String agent, Function<String, Optional<String>> contents, Map<String, String> activeByAgent) {
+    String called = calledSkill(m, contents);
+    if (called != null) {
+      if (!called.isEmpty()) {
+        activeByAgent.put(agent, called);
       }
       return;
     }
@@ -264,17 +326,16 @@ public final class SkillUsage {
       if (attrs.path("compact_summary").asBoolean(false)) {
         return;
       }
-      String text = m.preview() == null ? "" : m.preview();
-      Matcher cmd = COMMAND_TAG.matcher(text);
-      if (cmd.find()) {
-        String name = normalizeSkillName(cmd.group(1));
-        if (!name.isEmpty() && !BUILTIN_COMMANDS.contains(name.toLowerCase(java.util.Locale.ROOT))) {
-          activeByAgent.put(agent, name);
-        } else {
+      String command = typedCommand(m);
+      if (command != null) {
+        if (command.isEmpty()) {
           activeByAgent.remove(agent);
+        } else {
+          activeByAgent.put(agent, command);
         }
         return;
       }
+      String text = m.preview() == null ? "" : m.preview();
       // A plain human prompt starts a new turn; clear any prior turn's inferred skill.
       String source = attrs.path("prompt_source").asText("");
       String origin = attrs.path("origin").asText("");

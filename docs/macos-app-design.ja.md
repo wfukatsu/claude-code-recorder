@@ -211,18 +211,22 @@ java [JVM options] -cp ccrec-engine.jar:~/.ccrec/drivers/* dev.ccrec.cli.Main da
 | `POST /api/maintenance/vacuum` | SQLite `VACUUM` 実行 | `IngestLock` 取得下で実行。SQLite 以外では `400` |
 | `GET /api/network/summary` | 期間内のセッション横断外部通信集計 | 横断監査ビュー用（`account`, `days` 指定） |
 | `GET /api/usage/by-skill` | スキル別トークン使用量・推定使用料集計 | `attributionSkill` 優先 + `Skill` ツール/スラッシュコマンド補完のハイブリッド（`account`, `days`, `inferred=1\|0`） |
+| `GET /api/extensions` | 設置済みの Skill、コマンド、ルール、CLAUDE.md 系、サブエージェントと、その状態 | 要求のたびに Claude Code のフォルダから読み、メモリだけに置く。別のアカウントでは、この Mac の情報を返さない（`account`） |
+| `GET /api/extensions/usage` | 上の各項目の使用の記録と、記録にだけある項目 | 期間内の全セッションを読むため、一覧とは分けて返す。アプリは最長 300 秒待つ（`account`, `days`） |
+| `GET /api/extensions/detail` | 1 項目の詳細と本文 | 一覧にある項目の `id` だけを受け付け、パスは受け付けない |
 | `POST /api/coach/analyze` | `prompt-coach` 定量分析 JSON 生成 | Native App 内の振り返り実行用（読み取り専用・認証情報マスク済み・前回履歴比較付き） |
 
 ### 5.3 JVM リソース最適化と稼働モード
 
 - **JVM 起動オプション**:
   ```text
-  -Xms24m -Xmx256m
+  -Xms24m -Xmx512m
   -XX:+UseSerialGC
   -XX:SharedArchiveFile=<Bundle>/Resources/engine/ccrec.jsa
   -Dorg.sqlite.lib.path=<Bundle>/Resources/engine/native
   -Djava.awt.headless=true
   ```
+  - 512 MB は上限で、常に使う量ではありません。全セッションの集計では 1 セッション分の記録をまとめて読み込み、記録が数万件あるセッションもあるためです。
   - `SerialGC` により小ヒープでのスレッド数・RSS オーバーヘッドを最小化します。
   - `AppCDS` によりオンデマンド起動時間を **約 300〜500 ms** に短縮します。
   - `java.awt.headless=true` により JVM が Dock アイコンを出さないようにします。
@@ -313,8 +317,10 @@ java [JVM options] -cp ccrec-engine.jar:~/.ccrec/drivers/* dev.ccrec.cli.Main da
 │ ▸ 使用量     │  - セッション: 一覧テーブル ⇄ 詳細（5 タブ）             │
 │ ▸ 外部通信   │  - 使用量: Swift Charts + モデル別/プロジェクト別表      │
 │ ▸ 振り返り   │  - 外部通信: セッション横断の送信先監査ビュー             │
-│ ▸ 状態・診断  │  - 振り返り: prompt-coach レポート & 推移               │
-│              │  - 状態・診断: Doctor チェック + キュー + ライブログ      │
+│ ▸ DB パージ  │  - 振り返り: prompt-coach レポート & 推移               │
+│ ▸ 状態・診断  │  - DB パージ: 範囲指定と Dry-Run                        │
+│ ▸ 拡張機能   │  - 状態・診断: Doctor チェック + キュー + ライブログ      │
+│              │  - 拡張機能: 一覧テーブル ⇄ 詳細                        │
 │ ──────────── │                                                         │
 │ アカウント ▾  │                                                         │
 │ [alice@...]  │                                                         │
@@ -352,6 +358,10 @@ java [JVM options] -cp ccrec-engine.jar:~/.ccrec/drivers/* dev.ccrec.cli.Main da
 - `ccrec doctor` と同等のリアルタイム診断チェックリスト＋ワンクリック修復アクション（フック導入、今すぐ取り込む、壊れたキューを Finder で開く、CLI symlink 設置）。
 - 保持中セッションキュー一覧と、末尾 60 行の取り込みログ。
 
+#### ⑦ 拡張機能
+- Claude Code の Skill、コマンド、ルール、CLAUDE.md 系、サブエージェントを、「設置」「有効」「使用」の 3 つの状態に分けて一覧表示。有効なのに使用の記録がない項目を先頭に並べる。検索、絞り込み、列での並べ替えに対応。
+- 一覧を先に表示し、使用の記録は集計が終わりしだい加える。詳細には、本文、状態の理由、使用の記録、使われたセッションを表示し、クリックでそのセッションを開く。表示だけで、変更はしない。[状態の意味](reference.ja.md#claude-code-の拡張機能)。
+
 ### 7.4 設定ウィンドウ (`Settings` / `Cmd+,`)
 
 | タブ | 設定項目 |
@@ -375,7 +385,7 @@ java [JVM options] -cp ccrec-engine.jar:~/.ccrec/drivers/* dev.ccrec.cli.Main da
 |---|---|
 | `⌘K` | セッション検索へフォーカス |
 | `⌘F` | セッション詳細内のテキスト検索 |
-| `⌘1` – `⌘5` | サイドバー切替（セッション / 使用量 / 外部通信 / 振り返り / 状態） |
+| `⌘1` – `⌘7` | サイドバー切替（セッション / 使用量 / 外部通信 / 振り返り / DB パージ / 状態・診断 / 拡張機能） |
 | `⌘R` | 再読み込み / キュー確認 |
 | `⇧⌘E` | 選択中セッションを Markdown 書き出し |
 | `⌘⌫` | 選択中セッションを削除（確認付き） |
