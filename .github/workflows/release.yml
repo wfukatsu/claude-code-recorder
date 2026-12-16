@@ -65,6 +65,8 @@ jobs:
         run: |
           VERSION="$(node -p "require('./package.json').version")"
           macos/Scripts/build-app.sh --arch "${{ matrix.arch }}" --version "$VERSION" --out macos/dist
+      - name: The app starts and keeps running
+        run: macos/Scripts/smoke-test-app.sh macos/dist/CCRec.app
       - name: Sign and notarize (when Developer ID secrets are configured)
         env:
           MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}

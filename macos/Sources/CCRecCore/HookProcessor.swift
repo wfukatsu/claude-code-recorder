@@ -23,7 +23,8 @@ public enum HookProcessor {
         paths: CCRecPaths = CCRecPaths(),
         environment: [String: String] = ProcessInfo.processInfo.environment,
         runtimeProvider: () -> EngineRuntime? = { EngineLocator.resolve() },
-        notifyDaemon: ((DaemonEndpoint, String) -> Bool)? = nil
+        notifyDaemon: ((DaemonEndpoint, String) -> Bool)? = nil,
+        notifyTimeout: TimeInterval = 0.25
     ) -> IngestDispatch {
         var ensuredHome = false
         do {
@@ -105,7 +106,7 @@ public enum HookProcessor {
 
             if asks && environment["CCREC_NO_INGEST"] != "1" {
                 if let endpoint = DaemonEndpoint.load(from: paths) {
-                    let delivered = notifyDaemon?(endpoint, sessionId) ?? postIngestSync(endpoint: endpoint, sessionId: sessionId)
+                    let delivered = notifyDaemon?(endpoint, sessionId) ?? postIngestSync(endpoint: endpoint, sessionId: sessionId, timeout: notifyTimeout)
                     if delivered {
                         return .notifiedDaemon
                     }
@@ -139,11 +140,11 @@ public enum HookProcessor {
     }
 
     /// Best-effort synchronous notification to an already-running daemon with a tight timeout so hooks never stall.
-    private static func postIngestSync(endpoint: DaemonEndpoint, sessionId: String) -> Bool {
+    private static func postIngestSync(endpoint: DaemonEndpoint, sessionId: String, timeout: TimeInterval) -> Bool {
         guard let url = URL(string: "http://127.0.0.1:\(endpoint.port)/api/ingest") else { return false }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = 0.25
+        request.timeoutInterval = timeout
         request.setValue("Bearer \(endpoint.token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try? JSONEncoder().encode(["sessionId": sessionId])
@@ -153,8 +154,8 @@ public enum HookProcessor {
         let box = Box()
 
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 0.25
-        config.timeoutIntervalForResource = 0.25
+        config.timeoutIntervalForRequest = timeout
+        config.timeoutIntervalForResource = timeout
         let session = URLSession(configuration: config)
         let task = session.dataTask(with: request) { _, response, error in
             if error == nil, let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
@@ -163,7 +164,7 @@ public enum HookProcessor {
             semaphore.signal()
         }
         task.resume()
-        _ = semaphore.wait(timeout: .now() + .milliseconds(300))
+        _ = semaphore.wait(timeout: .now() + timeout + 0.05)
         session.invalidateAndCancel()
         return box.ok
     }
