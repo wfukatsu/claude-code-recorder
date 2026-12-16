@@ -12,6 +12,7 @@ The licenses are as each library declares them in its POM on Maven Central, read
 | `com.fasterxml.jackson.core:jackson-annotations` | 2.18.7 | Apache-2.0 | https://github.com/FasterXML/jackson |
 | `com.fasterxml.jackson.core:jackson-core` | 2.18.7 | Apache-2.0 | https://github.com/FasterXML/jackson |
 | `com.fasterxml.jackson.core:jackson-databind` | 2.18.7 | Apache-2.0 | https://github.com/FasterXML/jackson |
+| `com.fasterxml.jackson.dataformat:jackson-dataformat-yaml` | 2.18.7 | Apache-2.0 | https://github.com/FasterXML/jackson-dataformats-text |
 | `com.github.ben-manes.caffeine:caffeine` | 2.9.3 | Apache-2.0 | https://github.com/ben-manes/caffeine |
 | `com.google.errorprone:error_prone_annotations` | 2.47.0 | Apache-2.0 | https://errorprone.info/ |
 | `com.google.guava:failureaccess` | 1.0.3 | Apache-2.0 | https://github.com/google/guava |
@@ -35,6 +36,7 @@ The licenses are as each library declares them in its POM on Maven Central, read
 | `org.slf4j:slf4j-api` | 1.7.36 | MIT | https://www.slf4j.org/ |
 | `org.slf4j:slf4j-nop` | 1.7.36 | MIT | https://www.slf4j.org/ |
 | `org.xerial:sqlite-jdbc` | 3.53.2.1 | Apache-2.0 | https://github.com/xerial/sqlite-jdbc |
+| `org.yaml:snakeyaml` | 2.3 | Apache-2.0 | https://bitbucket.org/snakeyaml/snakeyaml |
 
 Some of these bundle further code of their own, under the licenses stated in their files inside the JAR:
 

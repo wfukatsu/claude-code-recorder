@@ -46,6 +46,8 @@ dependencies {
     implementation 'com.scalar-labs:scalardb:3.19.1'
     // Pinned to the versions ScalarDB 3.19.1 itself resolves, so the fat JAR carries one copy.
     implementation 'com.fasterxml.jackson.core:jackson-databind:2.18.7'
+    // The frontmatter of skills, rules and subagents; the same version as the Jackson above.
+    implementation 'com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:2.18.7'
     runtimeOnly 'org.slf4j:slf4j-nop:1.7.36'
 
     testImplementation platform('org.junit:junit-bom:6.1.3')
