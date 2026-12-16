@@ -1088,13 +1088,24 @@ final class AppStore {
         selectedExtensionId = id
         let items = (extensionList?.items ?? []) + (extensionUsage?.items ?? [])
         guard let id, items.first(where: { $0.id == id })?.installed == .installed else { return }
+        let account = extensionsAskedFor?.account
         Task {
             do {
-                let detail = try await supervisor.ensureClient().extensionDetail(id: id)
+                let detail = try await supervisor.ensureClient().extensionDetail(id: id, account: account)
                 if selectedExtensionId == id { extensionDetail = detail }
             } catch {
                 if selectedExtensionId == id { extensionDetailError = error.localizedDescription }
             }
+        }
+    }
+
+    /// An engine started since the usage was read does not know the items that came with the usage.
+    func retryExtensionDetail() async {
+        guard let id = selectedExtensionId else { return }
+        if extensionList?.items.contains(where: { $0.id == id }) == true {
+            selectExtension(id)
+        } else {
+            await loadExtensions(reload: true)
         }
     }
 

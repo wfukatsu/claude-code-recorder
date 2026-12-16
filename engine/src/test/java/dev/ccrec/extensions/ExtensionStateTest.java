@@ -125,6 +125,19 @@ class ExtensionStateTest {
   }
 
   @Test
+  void whatIsTurnedOffHidesNothing() throws IOException {
+    user("{\"skillOverrides\":{\"deploy\":\"off\"}}");
+    project(shop, "{\"skillOverrides\":{\"deploy\":\"on\"}}");
+    ExtensionItem off = personal(Kind.SKILL, "deploy");
+    ExtensionItem command = personal(Kind.COMMAND, "deploy");
+    ExtensionItem shops = own(Kind.SKILL, "deploy", shop);
+    Map<String, ExtensionState> states = judge(off, command, shops);
+    assertEquals(Enabled.DISABLED, states.get(off.id()).enabled());
+    assertState(Enabled.ENABLED, null, states.get(command.id()));
+    assertEquals(Enabled.ENABLED, states.get(shops.id()).enabled());
+  }
+
+  @Test
   void whichOfTwoCommandsRunsIsNotKnown() {
     ExtensionItem mine = personal(Kind.COMMAND, "deploy");
     ExtensionItem shops = own(Kind.COMMAND, "deploy", shop);

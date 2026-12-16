@@ -597,7 +597,7 @@ private struct ExtensionDetailView: View {
         } else if let error = store.extensionDetailError {
             section(l.t("本文", "Text")) {
                 note(l.t("本文を読み取れませんでした: ", "The text could not be read: ") + error)
-                Button(l.t("再試行", "Try Again")) { store.selectExtension(row.id) }
+                Button(l.t("再試行", "Try Again")) { Task { await store.retryExtensionDetail() } }
             }
         } else {
             ProgressView().controlSize(.small)

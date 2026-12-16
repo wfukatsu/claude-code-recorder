@@ -817,7 +817,14 @@ class UiServerTest {
         JsonNode bobs = json(server, "/api/extensions?account=acct-bob");
         assertEquals("other_account", bobs.path("notInstalledReason").asText());
         assertEquals(0, bobs.path("items").size());
-        assertEquals("other_account", json(server, "/api/extensions/usage?account=acct-bob&days=0").path("notInstalledReason").asText());
+        JsonNode bobsUsage = json(server, "/api/extensions/usage?account=acct-bob&days=0");
+        assertEquals("other_account", bobsUsage.path("notInstalledReason").asText());
+        assertEquals(0, bobsUsage.path("items").size());
+        assertEquals(0, bobsUsage.path("waiting").asInt());
+        assertEquals(0, bobsUsage.path("deleted").asInt());
+        assertEquals(
+            404,
+            get(server, "/api/extensions/detail?account=acct-bob&id=" + items.get("java").path("id").asText(), true).statusCode());
       }
       try (UiServer server = new UiServer(store, null, 0, TOKEN, home, null, JSON.createObjectNode(), null, null, places)) {
         server.start();
@@ -825,6 +832,8 @@ class UiServerTest {
         assertEquals("unknown_account", usage.path("notInstalledReason").asText());
         assertTrue(usage.path("items").size() > 0);
         usage.path("items").forEach(item -> assertFalse(item.has("installed") || item.has("enabled")));
+        assertEquals(0, usage.path("waiting").asInt());
+        assertEquals(0, usage.path("deleted").asInt());
       }
       assertEquals(records, store.messages(sid).size());
       assertEquals(sessions, store.sessions("acct-alice", 100).size());

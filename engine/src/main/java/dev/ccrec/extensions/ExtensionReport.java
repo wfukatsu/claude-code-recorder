@@ -31,6 +31,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 /**
  * What is installed, set against what the recordings show in use. It keeps what it found in memory
@@ -149,10 +151,10 @@ public final class ExtensionReport {
   // ---- one item -----------------------------------------------------------------------------
 
   /** An item with its text, if the id is of one that was listed or would be, and its file is there. */
-  public Optional<ObjectNode> detail(String id, Collection<Path> workingFolders) {
+  public Optional<ObjectNode> detail(String id, Supplier<? extends Collection<Path>> workingFolders) {
     Known known = known(id);
     if (known == null) {
-      collect(workingFolders);
+      collect(workingFolders.get());
       known = known(id);
     }
     if (known == null || !Files.isRegularFile(known.item().file())) {
@@ -240,6 +242,7 @@ public final class ExtensionReport {
     node.put("capped", usage.capped());
     ArrayNode items = node.putArray("items");
     ObjectNode byId = node.putObject("usage");
+    Set<Path> ranIn = workingFolders == null ? Set.of() : projects(usage.sessions());
     Set<String> sessions = new HashSet<>();
     for (Row row : match.rows.values()) {
       if (row.known == null) {
@@ -255,7 +258,7 @@ public final class ExtensionReport {
         items.add(item(row.known));
       }
       ObjectNode used = byId.putObject(row.id);
-      used.put("usage", row.usage(usage.signals(), excluded));
+      used.put("usage", row.usage(usage.signals(), excluded, ranIn));
       row.exact.write(used);
       if (row.unsure.any()) {
         row.unsure.write(used.putObject("ambiguous"));
@@ -280,6 +283,15 @@ public final class ExtensionReport {
       }
     }
     return node;
+  }
+
+  private static Set<Path> projects(List<SessionRecord> sessions) {
+    return sessions.stream()
+        .map(SessionRecord::projectPath)
+        .filter(path -> path != null && !path.isBlank())
+        .distinct()
+        .map(path -> ExtensionInventory.projectOf(Path.of(path)))
+        .collect(Collectors.toSet());
   }
 
   /** The rows of the skill usage for the names one skill answers to. */
@@ -349,27 +361,48 @@ public final class ExtensionReport {
       this.known = known;
     }
 
-    String usage(Set<Signal> signals, Set<String> excluded) {
+    /** @param ranIn the projects the sessions looked at ran in */
+    String usage(Set<Signal> signals, Set<String> excluded, Set<Path> ranIn) {
       if (exact.count > 0) {
         return kind == Kind.RULE || kind == Kind.INSTRUCTIONS ? "loaded" : "used";
       }
       if (exact.any()) {
         return "used_uncounted";
       }
-      return !unsure.any() && wouldShow(signals, excluded) ? "none" : "undecidable";
+      return !unsure.any() && couldBeUsed(ranIn) && wouldShow(signals, excluded) ? "none" : "undecidable";
+    }
+
+    /** Whether a session ran where this item is there: that of a project is only there in the project. */
+    private boolean couldBeUsed(Set<Path> ranIn) {
+      if (known == null) {
+        return true;
+      }
+      ExtensionItem item = known.item();
+      List<Path> only =
+          item.project() != null ? List.of(item.project()) : item.plugin() != null ? item.plugin().projects() : List.of();
+      return only.isEmpty() || only.stream().map(ExtensionInventory::projectOf).anyMatch(ranIn::contains);
     }
 
     /** Whether a use of this item would be in the recordings. */
     private boolean wouldShow(Set<Signal> signals, Set<String> excluded) {
       return switch (kind) {
-        case SKILL, AGENT -> signals.contains(Signal.TOOL_USE) && !excluded.contains("tool_use");
-        case COMMAND -> signals.contains(Signal.USER_PROMPT) && !excluded.contains("user_prompt");
+        case SKILL -> called(signals, excluded) && typed(signals, excluded);
+        case AGENT -> called(signals, excluded);
+        case COMMAND -> typed(signals, excluded);
         case INSTRUCTIONS -> signals.contains(Signal.INSTRUCTIONS) && kept("instructions", excluded);
         case RULE ->
             known != null && !known.item().paths().isEmpty()
                 ? signals.contains(Signal.NESTED_MEMORY) && kept("nested_memory", excluded)
                 : signals.contains(Signal.RULE_AT_START) && kept("instructions", excluded);
       };
+    }
+
+    private static boolean called(Set<Signal> signals, Set<String> excluded) {
+      return signals.contains(Signal.TOOL_USE) && !excluded.contains("tool_use");
+    }
+
+    private static boolean typed(Set<Signal> signals, Set<String> excluded) {
+      return signals.contains(Signal.USER_PROMPT) && !excluded.contains("user_prompt");
     }
 
     private static boolean kept(String subtype, Set<String> excluded) {
@@ -433,7 +466,7 @@ public final class ExtensionReport {
         // A recording can name any file; only Markdown is taken for instructions.
         if (file.isAbsolute() && file.toString().endsWith(".md") && Files.isRegularFile(file)) {
           Kind kind = use.how() == How.RULE ? Kind.RULE : Kind.INSTRUCTIONS;
-          more.add(ExtensionInventory.found(kind, file, places.config(), places.home()));
+          ExtensionInventory.found(kind, file, places.config(), places.home()).ifPresent(more::add);
         }
       }
       if (more.isEmpty()) {

@@ -158,13 +158,21 @@ class ExtensionReportTest {
     skill(config, "tidy");
     write(config.resolve("commands/make.md"), "x");
     signals = EnumSet.of(Signal.INSTRUCTIONS, Signal.NESTED_MEMORY, Signal.TOOL_USE);
+    agent(config, "helper");
 
     JsonNode usage = usage().path("usage");
     assertEquals("none", usage.path(id("java")).path("usage").asText());
     assertEquals("undecidable", usage.path(id("always")).path("usage").asText());
     assertEquals("none", usage.path(id("CLAUDE.md")).path("usage").asText());
-    assertEquals("none", usage.path(id("tidy")).path("usage").asText());
+    assertEquals("none", usage.path(id("helper")).path("usage").asText());
+    // Both can be typed, and no typed prompt is there.
+    assertEquals("undecidable", usage.path(id("tidy")).path("usage").asText());
     assertEquals("undecidable", usage.path(id("make")).path("usage").asText());
+
+    signals = EnumSet.allOf(Signal.class);
+    assertEquals("none", usage().path("usage").path(id("tidy")).path("usage").asText());
+    excluded = Set.of("user_prompt");
+    assertEquals("undecidable", usage().path("usage").path(id("tidy")).path("usage").asText());
 
     excluded = Set.of("context/nested_memory", "tool_use");
     usage = usage().path("usage");
@@ -174,6 +182,24 @@ class ExtensionReportTest {
 
     excluded = Set.of("context");
     assertEquals("undecidable", usage().path("usage").path(id("CLAUDE.md")).path("usage").asText());
+  }
+
+  @Test
+  void whereNoSessionRanNothingIsCalledUnused() throws IOException {
+    Path blog = Files.createDirectories(dir.resolve("blog"));
+    Files.createDirectories(blog.resolve(".git"));
+    skill(shop.resolve(".claude"), "pack");
+    skill(blog.resolve(".claude"), "publish");
+    Path plugin = config.resolve("plugins/cache/market/kit/1");
+    write(plugin.resolve("skills/review/SKILL.md"), "x");
+    write(
+        config.resolve("plugins/installed_plugins.json"),
+        "{\"plugins\":{\"kit@market\":[{\"scope\":\"project\",\"projectPath\":\"" + blog + "\",\"installPath\":\"" + plugin + "\"}]}}");
+    JsonNode items = report.list(List.of(shop, blog));
+    JsonNode usage = report.usage(recordings(), List.of(shop, blog), excluded).path("usage");
+    assertEquals("none", usage.path(item(items, "pack").path("id").asText()).path("usage").asText());
+    assertEquals("undecidable", usage.path(item(items, "publish").path("id").asText()).path("usage").asText());
+    assertEquals("undecidable", usage.path(item(items, "kit:review").path("id").asText()).path("usage").asText());
   }
 
   @Test
@@ -196,7 +222,7 @@ class ExtensionReportTest {
     for (JsonNode item : usage.path("items")) {
       if (!item.path("id").equals(found.path("id"))) {
         assertEquals("recorded", item.path("installed").asText());
-        assertTrue(report.detail(item.path("id").asText(), List.of(shop)).isEmpty());
+        assertTrue(report.detail(item.path("id").asText(), () -> List.of(shop)).isEmpty());
       }
     }
   }
@@ -230,7 +256,7 @@ class ExtensionReportTest {
     assertEquals("---\ndescription: about tidy\n---\nbody", detail.path("body").asText());
     assertEquals("scripts/run.sh", detail.path("files").get(0).path("path").asText());
     assertEquals(1, detail.path("files").size());
-    assertTrue(report.detail(config.resolve("skills/tidy/SKILL.md").toString(), List.of()).isEmpty());
+    assertTrue(report.detail(config.resolve("skills/tidy/SKILL.md").toString(), List::of).isEmpty());
   }
 
   @Test
@@ -238,9 +264,9 @@ class ExtensionReportTest {
     skill(config, "tidy");
     String id = id("tidy");
     ExtensionReport fresh = new ExtensionReport(new ExtensionReport.Places(config, home, dir.resolve("managed")));
-    assertTrue(fresh.detail(id, List.of()).isPresent());
+    assertTrue(fresh.detail(id, List::of).isPresent());
     Files.delete(config.resolve("skills/tidy/SKILL.md"));
-    assertTrue(fresh.detail(id, List.of()).isEmpty());
+    assertTrue(fresh.detail(id, List::of).isEmpty());
   }
 
   // -------------------------------------------------------------------------------------------
@@ -264,7 +290,7 @@ class ExtensionReportTest {
   }
 
   private JsonNode detail(String id) {
-    return report.detail(id, List.of(shop)).orElseThrow();
+    return report.detail(id, () -> List.of(shop)).orElseThrow();
   }
 
   private String id(String name) {
@@ -295,6 +321,10 @@ class ExtensionReportTest {
 
   private static void skill(Path claude, String name) throws IOException {
     write(claude.resolve("skills/" + name + "/SKILL.md"), "---\ndescription: about " + name + "\n---\nbody");
+  }
+
+  private static void agent(Path claude, String name) throws IOException {
+    write(claude.resolve("agents/" + name + ".md"), "x");
   }
 
   private static void write(Path file, String text) throws IOException {

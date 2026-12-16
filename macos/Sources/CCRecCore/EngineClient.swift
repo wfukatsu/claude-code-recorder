@@ -208,8 +208,9 @@ public actor EngineClient {
         return try await get("/api/extensions/usage", query: items, over: patientSession)
     }
 
-    public func extensionDetail(id: String) async throws -> ExtensionDetail {
-        try await get("/api/extensions/detail", query: [URLQueryItem(name: "id", value: id)])
+    public func extensionDetail(id: String, account: String? = nil) async throws -> ExtensionDetail {
+        try await get(
+            "/api/extensions/detail", query: [URLQueryItem(name: "id", value: id)] + accountItem(account))
     }
 
     private func accountItem(_ account: String?) -> [URLQueryItem] {

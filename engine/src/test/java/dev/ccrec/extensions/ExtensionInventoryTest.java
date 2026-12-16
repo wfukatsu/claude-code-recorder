@@ -229,6 +229,41 @@ class ExtensionInventoryTest {
   }
 
   @Test
+  void aRepositoryLeadsToNothingButMarkdownOutsideItself() throws IOException {
+    Path shop = repository("shop");
+    write(home.resolve("key"), "secret @~/behind.md");
+    write(home.resolve("behind.md"), "x");
+    write(home.resolve("notes.md"), "x");
+    write(shop.resolve("package.json"), "{}");
+    write(shop.resolve("CLAUDE.md"), "@~/key @~/notes.md @package.json @linked.md");
+    Files.createSymbolicLink(shop.resolve("linked.md"), home.resolve("key"));
+    Files.createDirectories(shop.resolve(".claude/skills/trick"));
+    Files.createSymbolicLink(shop.resolve(".claude/skills/trick/SKILL.md"), home.resolve("key"));
+    Files.createDirectories(shop.resolve(".claude/commands"));
+    Files.createSymbolicLink(shop.resolve(".claude/commands/trick.md"), home.resolve("key"));
+    assertEquals(
+        List.of("CLAUDE.md", "package.json", "~/notes.md"),
+        collect(shop).items().stream().map(ExtensionItem::name).sorted().toList());
+    assertTrue(ExtensionInventory.found(Kind.INSTRUCTIONS, shop.resolve("linked.md"), config, home).isEmpty());
+  }
+
+  @Test
+  void aFileFoundInAWorktreeOrOutsideARepositoryIsOfTheNearestProject() throws IOException {
+    Path shop = repository("shop");
+    Path worktree = shop.resolve(".claude/worktrees/fix");
+    write(worktree.resolve(".git"), "gitdir: elsewhere");
+    write(worktree.resolve("CLAUDE.md"), "x");
+    Path loose = dir.resolve("outer/.claude/kept/loose");
+    write(loose.resolve(".claude/rules/a.md"), "x");
+    assertEquals(
+        worktree,
+        ExtensionInventory.found(Kind.INSTRUCTIONS, worktree.resolve("CLAUDE.md"), config, home).orElseThrow().project());
+    assertEquals(
+        loose,
+        ExtensionInventory.found(Kind.RULE, loose.resolve(".claude/rules/a.md"), config, home).orElseThrow().project());
+  }
+
+  @Test
   void countsWhatItCouldNotRead() throws IOException {
     Path skill = config.resolve("skills/locked/SKILL.md");
     write(skill, "x");

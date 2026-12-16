@@ -184,6 +184,8 @@ The macOS app's "Extensions" screen compares what is installed with what was rec
 - From `CLAUDE_CONFIG_DIR` (`~/.claude` by default), from the projects that have recordings and still exist, and from the installed version of each plugin.
 - In a project, only the folders from the recorded working directory up to the top of the repository are looked at. A file further down, such as a subfolder's `CLAUDE.md`, is listed once a recording shows that it was loaded.
 
+- Outside its repository, a project's imports and links are followed to Markdown files only.
+
 Not listed unless a use was recorded: built-in skills, skills and plugins synced from claude.ai, those of MCP servers, and commands written inside a plugin's manifest. Extensions an organization distributes are not looked for.
 
 ### The states
@@ -199,7 +201,7 @@ Not listed unless a use was recorded: built-in skills, skills and plugins synced
 | Use | Used / Loaded | Called, for a skill, command or subagent; read into the context, for a rule or a `CLAUDE.md` file |
 | | Used, count unknown | Responses were put down to the skill, but no call was recorded |
 | | No use recorded | The recordings of the period would show a use, and there is none |
-| | Cannot tell | The kind of record that would show a use is missing or excluded, or a use could be of another item of the same name |
+| | Cannot tell | The kind of record that would show a use is missing or excluded, no session of the period ran in the item's project, or a use could be of another item of the same name |
 
 Personal and plugin items are judged by the personal settings. A project whose settings differ is named in the details.
 
@@ -214,7 +216,7 @@ Personal and plugin items are judged by the personal settings. A project whose s
 
 - The period takes the sessions last active in it, as the Usage screen does. All versions of a plugin are added up.
 - Skills of the same name are told apart by the folder Claude Code records after the call. A use without it is given to none of them and shown separately.
-- The estimated cost of a skill is the one of the Usage screen, with the same split into strict and inferred.
+- The estimated cost of a skill is the one the Usage screen shows with inferred messages included. The details say how many messages were attributed and how many inferred.
 - Rules that apply to every file stay at "Cannot tell" until a recording shows that such rules are recorded.
 - The same account's sessions from another machine count too. When a session is not ingested yet, was deleted, or is beyond the 1,000 latest, the screen says so.
 

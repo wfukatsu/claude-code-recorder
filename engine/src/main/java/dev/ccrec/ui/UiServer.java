@@ -40,6 +40,9 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Supplier;
 
 /**
  * The browser UI: a few static files and a JSON API over a {@link RecordStore}, for the person at
@@ -108,6 +111,7 @@ public final class UiServer implements AutoCloseable {
   private final IngestHandler ingestHandler;
   private final ImportHandler importHandler;
   private final ExtensionReport extensionReport;
+  private final Lock wholeHistory = new ReentrantLock(true);
   private final long startedAtMs = System.currentTimeMillis();
   private final HttpServer server;
   private final ExecutorService workers =
@@ -1075,13 +1079,15 @@ public final class UiServer implements AutoCloseable {
       json(
           exchange,
           200,
-          SkillUsage.aggregate(
-              store,
-              query.getOrDefault("account", currentAccountId),
-              number(query, "days", 30, 3650),
-              includeInferred,
-              MAX_SESSIONS,
-              UiServer::inTimeOrder));
+          oneAtATime(
+              () ->
+                  SkillUsage.aggregate(
+                      store,
+                      query.getOrDefault("account", currentAccountId),
+                      number(query, "days", 30, 3650),
+                      includeInferred,
+                      MAX_SESSIONS,
+                      UiServer::inTimeOrder)));
     } else if (path.equals("extensions")) {
       json(exchange, 200, extensions(query.getOrDefault("account", currentAccountId)));
     } else if (path.equals("extensions/usage")) {
@@ -1090,7 +1096,10 @@ public final class UiServer implements AutoCloseable {
           200,
           extensionUsage(query.getOrDefault("account", currentAccountId), number(query, "days", 30, 3650)));
     } else if (path.equals("extensions/detail")) {
-      Optional<ObjectNode> detail = extensionReport.detail(query.getOrDefault("id", ""), workingFolders());
+      Optional<ObjectNode> detail =
+          notInstalledReason(query.getOrDefault("account", currentAccountId)) == null
+              ? extensionReport.detail(query.getOrDefault("id", ""), this::workingFolders)
+              : Optional.empty();
       if (detail.isPresent()) {
         json(exchange, 200, detail.get());
       } else {
@@ -1244,6 +1253,16 @@ public final class UiServer implements AutoCloseable {
     return node;
   }
 
+  /** Reads every record of many sessions. Two such readings at once may not fit in the memory. */
+  private <T> T oneAtATime(Supplier<T> reading) {
+    wholeHistory.lock();
+    try {
+      return reading.get();
+    } finally {
+      wholeHistory.unlock();
+    }
+  }
+
   // ---- extensions of Claude Code ------------------------------------------------------------
 
   private ObjectNode extensions(String accountId) {
@@ -1266,13 +1285,13 @@ public final class UiServer implements AutoCloseable {
     readConfig().path("exclude").forEach(entry -> excluded.add(entry.asText()));
     ObjectNode node =
         extensionReport.usage(
-            ExtensionUsage.of(store, accountId, days, MAX_SESSIONS, UiServer::inTimeOrder),
+            oneAtATime(() -> ExtensionUsage.of(store, accountId, days, MAX_SESSIONS, UiServer::inTimeOrder)),
             reason == null ? workingFolders() : null,
             excluded);
     node.put("notInstalledReason", reason);
     node.put("days", days);
     // The queue and the marks of deletion are this Mac's, and say nothing of another account.
-    boolean known = home != null && !"other_account".equals(reason);
+    boolean known = home != null && reason == null;
     node.put("waiting", known ? SpoolQueue.of(home.resolve("spool")).waiting() : 0);
     node.put("deleted", known ? SpoolQueue.deletedSince(home.resolve("spool"), days) : 0);
     return node;

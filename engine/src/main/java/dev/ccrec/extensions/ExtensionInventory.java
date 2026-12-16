@@ -20,6 +20,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.regex.Matcher;
@@ -60,25 +61,27 @@ public record ExtensionInventory(List<ExtensionItem> items, int unreadable) {
 
   /**
    * The item for a rule or an instruction file met outside the places {@link #collect} looks in, such
-   * as a CLAUDE.md of a subfolder.
+   * as a CLAUDE.md of a subfolder. Empty when it is not to be shown, see {@link Collector#showable}.
    */
-  static ExtensionItem found(Kind kind, Path file, Path config, Path home) {
+  static Optional<ExtensionItem> found(Kind kind, Path file, Path config, Path home) {
     Collector collector = new Collector(config.toAbsolutePath().normalize(), home.toAbsolutePath().normalize());
     boolean personal = file.startsWith(collector.config);
-    Path folder = file.getParent();
-    for (Path at = folder; at != null; at = at.getParent()) {
-      if (at.endsWith(".claude") && at.getParent() != null) {
-        folder = at.getParent();
+    Path project = personal ? null : projectOf(file.getParent());
+    if (project != null && !Files.exists(project.resolve(".git"))) {
+      for (Path at = project; at != null; at = at.getParent()) {
+        if (at.endsWith(".claude") && at.getParent() != null) {
+          project = at.getParent();
+          break;
+        }
       }
     }
-    Path project = personal ? null : projectOf(folder);
     Place place = new Place(personal ? Scope.PERSONAL : Scope.PROJECT, project, null);
     String name = collector.shown(file, personal ? collector.config : project);
     if (kind == Kind.RULE) {
       name = name.replaceFirst("^.*?(\\.claude/)?rules/", "").replaceFirst("\\.md$", "");
     }
     collector.add(kind, file, name, place);
-    return collector.items.values().iterator().next();
+    return collector.items.values().stream().findFirst();
   }
 
   private static final class Collector {
@@ -286,8 +289,12 @@ public record ExtensionInventory(List<ExtensionItem> items, int unreadable) {
       put(kind, file, place.name(name), null, Frontmatter.of(text(file)), place, null);
     }
 
-    private void put(
+    /** Lists a file, unless it is not to be shown. */
+    private boolean put(
         Kind kind, Path file, String name, String other, Frontmatter matter, Place place, Path importedBy) {
+      if (place.scope() == Scope.PROJECT && !showable(file, place.project())) {
+        return false;
+      }
       String id = ExtensionItem.id(kind, file);
       items.putIfAbsent(
           id,
@@ -303,6 +310,20 @@ public record ExtensionInventory(List<ExtensionItem> items, int unreadable) {
               place.plugin(),
               kind == Kind.RULE ? matter.paths() : List.of(),
               importedBy));
+      return true;
+    }
+
+    /**
+     * A repository comes from others, and an import or a link in it can name any file of this
+     * machine, such as a key. Outside the repository only Markdown is taken for instructions.
+     */
+    private static boolean showable(Path file, Path project) {
+      try {
+        Path real = file.toRealPath();
+        return real.startsWith(project.toRealPath()) || real.toString().endsWith(".md");
+      } catch (IOException e) {
+        return false;
+      }
     }
 
     /** Instruction files that are there, and the files they import. */
@@ -316,15 +337,16 @@ public record ExtensionInventory(List<ExtensionItem> items, int unreadable) {
           continue;
         }
         String text = text(found.file());
-        put(
-            Kind.INSTRUCTIONS,
-            found.file(),
-            shown(found.file(), base),
-            null,
-            Frontmatter.of(text),
-            place,
-            found.importedBy());
-        if (found.hops() < MOST_HOPS) {
+        boolean listed =
+            put(
+                Kind.INSTRUCTIONS,
+                found.file(),
+                shown(found.file(), base),
+                null,
+                Frontmatter.of(text),
+                place,
+                found.importedBy());
+        if (listed && found.hops() < MOST_HOPS) {
           for (Path imported : imports(text, found.file())) {
             left.add(new Found(imported, found.file(), found.hops() + 1));
           }
