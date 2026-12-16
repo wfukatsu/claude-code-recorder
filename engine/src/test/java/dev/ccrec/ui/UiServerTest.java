@@ -713,6 +713,19 @@ class UiServerTest {
         strict.path("skills").forEach(row -> strictMap.put(row.path("skill").asText(), row));
         assertTrue(strictMap.containsKey("prompt-coach"));
         assertFalse(strictMap.containsKey("hallmark"));
+
+        // The whole answer, row by row: what the skills cost, and the dearest first with (none) last.
+        List<String> order = new java.util.ArrayList<>();
+        hybrid.path("skills").forEach(row -> order.add(row.path("skill").asText()));
+        assertEquals(List.of("hallmark", "prompt-coach", "(none)"), order);
+        assertEquals(2, hybrid.path("sessionsScanned").asInt());
+        JsonNode hallmark = bySkill.get("hallmark");
+        assertEquals(1, hallmark.path("sessions").asInt());
+        assertEquals(2, hallmark.path("messages").asLong());
+        assertEquals(2500, hallmark.path("inputTokens").asLong());
+        assertEquals(4300.0 / 2000, hallmark.path("estCostUsd").asDouble() / bySkill.get("prompt-coach").path("estCostUsd").asDouble(), 0.2);
+        assertFalse(hallmark.path("hasUnpricedModel").asBoolean());
+        assertEquals(java.time.Instant.parse("2026-10-08T01:01:10.000Z").toEpochMilli(), hallmark.path("lastAt").asLong());
       }
     }
   }
