@@ -673,7 +673,7 @@ Run `ccrec doctor` first. For each line that says `FAIL`:
 |---|---|---|
 | `Java 17 or later` | Java is missing or too old | Install Java 17 or later. To use a Java somewhere else, set the environment variable `CCREC_JAVA` to the path of `java` |
 | `engine JAR` | The engine is not there | Install the package again |
-| `ScalarDB configuration` | The first setup was not done | Run `ccrec init` |
+| `ScalarDB configuration` | `database.properties` is missing, or its SQLite path is not absolute. On Windows, versions up to 1.5.0 wrote one that is read as relative, and recorded into a separate file in each working folder | If it is missing, run `ccrec init`. Otherwise write the path in `~/.ccrec/database.properties` with `/` (`jdbc:sqlite:C:/Users/alice/.ccrec/ccrec.sqlite3?busy_timeout=10000`), then record the earlier sessions again with `ccrec import` |
 | `hooks installed` | The hooks are not installed | Run `ccrec install-hooks` |
 | `queued sessions recorded` | A session has gone unrecorded for more than 10 minutes | Run `ccrec ingest`. If that does not help, look at the lines of `ingest.log` it prints |
 | `queue entries readable` | A queue entry is broken | Look at `~/.ccrec/spool/*.json.bad`, and delete what is not needed |

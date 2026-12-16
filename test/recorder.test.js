@@ -6,6 +6,8 @@ import { test } from 'node:test';
 import { runHook, writtenSince } from '../src/hook.js';
 import { resolveIdentity } from '../src/identity.js';
 import { HOOK_EVENTS, hooksInstalled, installHooks, uninstallHooks } from '../src/install.js';
+import { ensureHome } from '../src/paths.js';
+import { databaseProblem, escapeValue, parseProperties, sqliteUrl } from '../src/properties.js';
 import { queueStatus } from '../src/queue.js';
 
 function scratch() {
@@ -264,4 +266,48 @@ test('an event asks for an ingest only when the transcripts were written to sinc
   assert.equal(writtenSince(transcript, 'sess-q', recorded), true);
   at(transcript, Math.floor(recorded / 1000) * 1000 - 1000);
   assert.equal(writtenSince(transcript, 'sess-q', recorded), false);
+});
+
+test('a Windows database path survives being read as Java properties', () => {
+  const url = sqliteUrl('C:\\Users\\山田 太郎\\.ccrec\\ccrec.sqlite3', 'win32');
+  const line = `scalar.db.contact_points=${escapeValue(url)}`;
+  assert.match(line, /^[\x20-\x7e]*$/);
+  assert.equal(
+    parseProperties(line)['scalar.db.contact_points'],
+    'jdbc:sqlite:C:/Users/山田 太郎/.ccrec/ccrec.sqlite3?busy_timeout=10000',
+  );
+  assert.equal(databaseProblem(line, 'win32'), null);
+});
+
+test('properties are read as Java reads them', () => {
+  assert.deepEqual(parseProperties('# c\n! c\n\n a = 1 \nb:2\nc 3\nd=x\\\n  y\ne=\\u3042\\t\\\\\nf\\=g=h=i\nz='), {
+    a: '1 ',
+    b: '2',
+    c: '3',
+    d: 'xy',
+    e: 'あ\t\\',
+    'f=g': 'h=i',
+    z: '',
+  });
+});
+
+test('a database path that depends on the working folder is a problem', () => {
+  const config = (path) => `scalar.db.contact_points=jdbc:sqlite:${path}?busy_timeout=10000`;
+  // What "ccrec init" wrote on Windows up to 1.5.0.
+  assert.match(databaseProblem(config('C:\\Users\\alice\\.ccrec\\ccrec.sqlite3'), 'win32'), /C:Usersalice\.ccrecccrec\.sqlite3/);
+  assert.match(databaseProblem(config('C:\\users\\alice\\ccrec.sqlite3'), 'win32'), /malformed/);
+  assert.equal(databaseProblem(config('C:\\\\Users\\\\alice\\\\ccrec.sqlite3'), 'win32'), null);
+  assert.match(databaseProblem(config('ccrec.sqlite3'), 'linux'), /not absolute/);
+  assert.equal(databaseProblem(config('/home/alice/.ccrec/ccrec.sqlite3'), 'linux'), null);
+  assert.equal(databaseProblem('scalar.db.contact_points=jdbc:postgresql://db/ccrec', 'linux'), null);
+});
+
+test('init writes an absolute database path, also for a relative home', () => {
+  const home = path.join(scratch(), 'ホーム');
+  return withEnv({ CCREC_HOME: path.relative(process.cwd(), home) }, () => {
+    ensureHome();
+    const text = fs.readFileSync(path.join(home, 'database.properties'), 'latin1');
+    assert.equal(databaseProblem(text), null);
+    assert.ok(parseProperties(text)['scalar.db.contact_points'].includes('/ホーム/ccrec.sqlite3?'));
+  });
 });
