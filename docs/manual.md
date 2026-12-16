@@ -284,6 +284,18 @@ Either way a confirmation appears. "Delete" deletes. **It cannot be undone.** Wh
 
 When a filter hides a row, its tick is dropped. A session you cannot see is never deleted.
 
+### Finding extensions you do not use (macOS app)
+
+This one is in the macOS app, not in the browser. "Extensions" (`⌘7`) lists the skills, commands, rules, `CLAUDE.md` files and subagents Claude Code has on this Mac, and what the recordings show of their use.
+
+1. Open "Extensions". The list comes first; the "Use" column fills in once the recordings are read.
+2. Look at the top rows: they are enabled, and no use of them is recorded in the period. Change the period, search, or filter to narrow the list.
+3. Select a row to read its text, where it is, and why it is or is not in use. A session under "Sessions that used it" opens on a click.
+
+The app changes nothing. Remove or disable an extension in Claude Code or in its folder.
+
+"No use recorded" is not "never used". Use from before ccrec was installed, in a deleted session, or left out of the recording is not known. What each state means is in the [reference](reference.md#extensions-of-claude-code).
+
 ## 4. Looking from the command line
 
 ### Sessions

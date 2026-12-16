@@ -174,6 +174,54 @@ The API is as follows. Every request needs the token.
 | `GET /api/status` | What the Status screen shows |
 | `POST /api/sessions/delete` | Deletes sessions (`{"sessionIds": [...]}`, at most 50) |
 
+## Extensions of Claude Code
+
+The macOS app's "Extensions" screen compares what is installed with what was recorded. It reads Claude Code's files and settings at each request, keeps them in memory, and writes nothing.
+
+### What is listed
+
+- Skills, commands, rules, subagents, and `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` with the files they import.
+- From `CLAUDE_CONFIG_DIR` (`~/.claude` by default), from the projects that have recordings and still exist, and from the installed version of each plugin.
+- In a project, only the folders from the recorded working directory up to the top of the repository are looked at. A file further down, such as a subfolder's `CLAUDE.md`, is listed once a recording shows that it was loaded.
+
+Not listed unless a use was recorded: built-in skills, skills and plugins synced from claude.ai, those of MCP servers, and commands written inside a plugin's manifest. Extensions an organization distributes are not looked for.
+
+### The states
+
+| Column | Value | Meaning |
+|---|---|---|
+| Installed | Installed | The file is there |
+| | Recorded only | A use was recorded, but no file is found for it |
+| Enabled | Enabled | Claude Code would use it |
+| | Disabled | Turned off by `skillOverrides`, `enabledPlugins`, `permissions.deny` or `claudeMdExcludes` |
+| | Another of its name is used | A personal skill comes before a project's, and a skill before a command |
+| | Unknown | The settings do not tell, or could not be read |
+| Use | Used / Loaded | Called, for a skill, command or subagent; read into the context, for a rule or a `CLAUDE.md` file |
+| | Used, count unknown | Responses were put down to the skill, but no call was recorded |
+| | No use recorded | The recordings of the period would show a use, and there is none |
+| | Cannot tell | The kind of record that would show a use is missing or excluded, or a use could be of another item of the same name |
+
+Personal and plugin items are judged by the personal settings. A project whose settings differ is named in the details.
+
+### How use is counted
+
+| Kind | Counted once for each |
+|---|---|
+| Skill | call of the `Skill` tool, or `/name` typed by you |
+| Command | `/name` typed by you |
+| Subagent | call of the `Agent` tool (`Task` in older versions) |
+| Rule, `CLAUDE.md` files | file loaded into the context (`instructions`, `nested_memory`) |
+
+- The period takes the sessions last active in it, as the Usage screen does. All versions of a plugin are added up.
+- Skills of the same name are told apart by the folder Claude Code records after the call. A use without it is given to none of them and shown separately.
+- The estimated cost of a skill is the one of the Usage screen, with the same split into strict and inferred.
+- Rules that apply to every file stay at "Cannot tell" until a recording shows that such rules are recorded.
+- The same account's sessions from another machine count too. When a session is not ingested yet, was deleted, or is beyond the 1,000 latest, the screen says so.
+
+For an account other than the one in use on this Mac, only recorded use is shown.
+
+Files that are only in iCloud Drive are not downloaded; they are counted among those that could not be read. For the same reason, the app reports transcripts that are only in iCloud as failed when you import them. Download them in the Finder first.
+
 ## Development
 
 ```bash
