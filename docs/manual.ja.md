@@ -516,6 +516,43 @@ Claude は症状から原因を推測する。エラーの原文があれば、�
 
 記録は `ccrec` だけを通して読み、データベースは何も変更しません。レポートは `~/.ccrec/prompt-coach/reports/` に、実行ごとの記録は `~/.ccrec/prompt-coach/runs/` に置きます。プロンプトを引用するので、どちらも本人だけが読めます。Claude はレポートを外部のサービスへ送りません。
 
+### Claude Code の設定を改善する
+
+同じプラグインのスキル `setup-optimizer` は、繰り返している操作、指示、拒否を探し、このマシンの Claude Code の設定と照らし合わせて、変更を下書き付きで提案します。`ccrec optimize` のある版の ccrec が必要です。
+
+```text
+/ccrec:setup-optimizer [対象] [期間] [種類]
+```
+
+| 引数 | 値 |
+|---|---|
+| 対象 | `all`（全セッション）、`project`（今のプロジェクト）、プロジェクトのフォルダ、セッション ID |
+| 期間 | `last`（同じ対象の前回の実行以降）、`7d`、`30d`、日付（`2026-12-01`）、`whole`（全期間） |
+| 種類 | `all`（既定）、`skills`、`instructions`（`CLAUDE.md` とルール）、`hooks`、`agents`、`permissions`（MCP サーバーを含む） |
+
+対象か期間が無ければ、最初に聞きます。候補になるのは、2 つ以上のセッションで合わせて 3 回以上起きたことです。そのため、7 日より 30 日のほうが多く見つかります。
+
+レポートには提案ごとに、使う仕組みとそれを選ぶ理由、セッションと時刻を付けた引用、効果の見積もり、今ある設定、下書きが載ります。同じ対象と種類で次に実行すると、前回の提案がどうなったかも示します。スキルは設定を変更しません。反映したい提案があれば、その後で Claude に頼めます。
+
+依頼として数えるのは、人が入力したプロンプトだけです。SDK や `claude -p` を通してプログラムが送ったものは、分けて数えます。
+
+モデルを使わずに分析の結果だけを見るには、次を実行します。
+
+```bash
+ccrec optimize                          # 全セッション（JSON で出力）
+ccrec optimize . --days 30              # このプロジェクトの直近 30 日
+ccrec optimize --category hooks --limit 5
+```
+
+分析の結果には、認証情報を伏せたプロンプトの引用が入ります。レポートは `~/.ccrec/setup-optimizer/reports/` に、実行ごとの記録は `~/.ccrec/setup-optimizer/runs/` に置きます。どちらも本人だけが読めます。
+
+macOS アプリでは、「設定の最適化」（`⌘8`）で同じことができます。
+
+1. 対象、期間、種類を選び、「提案を作成」を押します。プロンプト振り返りと同じく、設定の「API キー」で選んだ API キーか `claude -p` を使います。プロンプトの引用と設定の一覧を含む分析の結果が、モデルに送られます。
+2. レポートをプレビューか原文で読みます。「コピー」で全文をコピーできます。
+3. 「下書き」の欄で、下書きをコピーするか、「保存…」でファイルに書き込みます。書き込む前に確認が出ます。既にあるファイルは上書きせず、末尾に `.proposed` を付けて隣に保存するので、手で取り込んでください。保存できるのは、Claude Code のファイル（`.claude` フォルダの中、`CLAUDE.md`、`.mcp.json`）だけです。
+4. 「削除…」でレポートを削除します。実行の記録は、次回の比較のために残ります。
+
 ## 5. 記録を消す
 
 ### セッションを指定して消す
@@ -689,6 +726,7 @@ rm -rf ~/.ccrec          # 記録したデータをすべて消す
 | `ccrec summary <セッション ID> [--json]` | セッションの要約 |
 | `ccrec export <セッション ID>... [--out <ディレクトリ\|ファイル.md\|->] [--lang en\|ja] [--no-tools] [--no-thinking] [--max-output <n>]` | やりとりを Markdown で書き出す |
 | `ccrec usage [<セッション ID>...] [--json]` | モデル別の使用量 |
+| `ccrec optimize [all \| session:<ID> \| <プロジェクトのフォルダ>] [--days <n> \| --since <日付>\|last] [--until <日付>] [--category <種類>] [--limit <n>] [--account <ID>]` | 記録を Claude Code の設定と照らし合わせ、JSON で出力する |
 | `ccrec delete <セッション ID>...` | セッションを消す |
 | `ccrec delete --before <yyyy-mm-dd> \| --older-than <n>d [--dry-run] [--account <ID>]` | 古いセッションをまとめて消す |
 | `ccrec version` | バージョンを表示する |
@@ -714,5 +752,6 @@ rm -rf ~/.ccrec          # 記録したデータをすべて消す
 | `~/.ccrec/logs/ingest.log` | 取り込みを起動した時刻と結果 |
 | `~/.ccrec/logs/hook.err` | フックのエラー |
 | `~/.ccrec/drivers/` | 追加の JDBC ドライバーを置く場所 |
+| `~/.ccrec/prompt-coach/`、`~/.ccrec/setup-optimizer/` | 2 つのスキルのレポートと、実行ごとの記録 |
 | `~/.claude/settings.json` | Claude Code の設定。フックが入る |
 | `~/.claude/settings.json.ccrec-bak` | フックを入れる前の設定 |

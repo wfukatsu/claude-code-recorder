@@ -187,6 +187,8 @@ private struct MainWindowView: View {
                         StatusView(store: store)
                     case .extensions:
                         ExtensionsView(store: store)
+                    case .optimizer:
+                        SetupOptimizerView(store: store)
                     }
                 }
             }

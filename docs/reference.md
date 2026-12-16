@@ -224,6 +224,24 @@ For an account other than the one in use on this Mac, only recorded use is shown
 
 Files that are only in iCloud Drive are not downloaded; they are counted among those that could not be read. For the same reason, the app reports transcripts that are only in iCloud as failed when you import them. Download them in the Finder first.
 
+## The setup optimizer
+
+`ccrec optimize` and `POST /api/optimize/analyze` give the same JSON. The endpoint takes `target` (`all`, `project`, `session`), `project`, `sessionId`, `accountId`, `days` or `since`, `until`, `category` and `limit`, and asks for the same proof as a deletion, though it changes nothing.
+
+| Key | What |
+|---|---|
+| `scope`, `totals`, `signals` | What was looked at, and the numbers behind the candidates |
+| `setup` | Instructions, rules, skills, commands, agents, hooks, permissions and MCP servers on this machine. MCP servers come without their arguments, environment and headers. `known` is false for another account than this machine's: nothing is compared then |
+| `candidates` | Strongest first, at most `limit` (30). `candidatesFound` and `candidateKeys` are of all of them |
+| `comparison` | What became of the last run's proposals, when a run over the same target and category is kept |
+
+A candidate has a `category`, a `kind`, an `action` (`new`, `improve`, `clean-up`), up to 4 quotes as `evidence`, `existing`, `notes` and a `draft`. Its `key` stays the same from run to run.
+
+- The score in `roi` is occurrences × sessions × (1 + tokens / 1,000). It only ranks: the tokens are those the turns took, not those that would be saved. `savings` is the estimate, with its `basis`.
+- A candidate needs 3 occurrences in 2 sessions, or in 1 when the target is a session. Unused skills and MCP servers are named only over 14 days and 10 sessions or more.
+- At most the 1,000 sessions last active in the period are read; `scope.capped` says when there were more.
+- Every text is masked, whatever `redact` is set to.
+
 ## Development
 
 ```bash
@@ -235,6 +253,7 @@ npm pack        # the package (.tgz), built
 - `bin/`, `src/` — the CLI and the hook, in Node, with no dependencies
 - `skills/prompt-coach/` — the Claude Code skill, and `.claude-plugin/marketplace.json`, which makes the repository a plugin marketplace offering it as the plugin `ccrec`. The plugin carries no version of its own, so Claude Code updates it by commit. Installed as a plugin, the skill is a copy of the repository without the built engine; it then reads through the `ccrec` on PATH
   - `scripts/analyze.mjs` counts what can be counted (`lib.mjs`), `scripts/history.mjs` keeps each review in `$CCREC_HOME/prompt-coach/` (0700): `runs/<time>.json` holds the target (`{"kind":"session","sessionId":…}` or `{"kind":"all"}`), the period (`since`, `until`), the rate of each finding (`rates`: a share of work prompts, per 10 of them, or per session), and the findings the report made, by an id from `FINDINGS` in `lib.mjs`; `reports/prompt-review-<date>.md` is the report. The next review over the same target compares its rates with these
+- `skills/setup-optimizer/` — the other skill of the plugin. `scripts/analyze.mjs` runs `ccrec optimize`, `scripts/history.mjs` keeps each run in `$CCREC_HOME/setup-optimizer/runs/`, which the engine reads for `comparison` and `--since last`; `references/` holds how to judge the candidates and what the report looks like. The macOS app writes the same files
 - `engine/` — the recording engine, in Java: `RecordStore` (the storage port), `ScalarDbRecordStore` (its ScalarDB implementation), `TranscriptParser`, `Ingester`, `Redactor`, and `Syncer` (the way out to a company-wide collector; not implemented, it does nothing)
 
 Dependency versions (checked against each registry on 2026-10-07): ScalarDB 3.19.1, Shadow 9.6.1, JUnit 6.1.3, Gradle 9.8.0. Jackson 2.18.7 and SLF4J 1.7.36 are the versions ScalarDB 3.19.1 itself resolves.

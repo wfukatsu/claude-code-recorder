@@ -14,6 +14,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     case status
     // Last, so that the shortcuts of the others, which follow this order, stay as they are.
     case extensions
+    case optimizer
 
     var id: String { rawValue }
 
@@ -26,6 +27,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         case .purge: return l.t("DB パージ", "Database Purge")
         case .status: return l.t("状態・診断", "Status")
         case .extensions: return l.t("拡張機能", "Extensions")
+        case .optimizer: return l.t("設定の最適化", "Setup Optimizer")
         }
     }
 
@@ -38,6 +40,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         case .purge: return "cylinder.split.1x2"
         case .status: return "stethoscope"
         case .extensions: return "puzzlepiece.extension"
+        case .optimizer: return "slider.horizontal.3"
         }
     }
 }
@@ -326,6 +329,13 @@ final class AppStore {
     var lastCoachRunResult: PromptCoachRunResult?
     private var coachTask: Task<Void, Never>?
 
+    // Setup Optimizer View
+    var optimizerReports: [PromptCoachReport] = []
+    var selectedOptimizerReportId: String?
+    var isRunningOptimizer = false
+    var optimizerProgressMessage = ""
+    private var optimizerTask: Task<Void, Never>?
+
     // Status & Config & Maintenance
     var statusResponse: StatusResponse?
     var recorderConfig: RecorderConfig = RecorderConfig()
@@ -493,8 +503,9 @@ final class AppStore {
         resolvedClaudeCLIURL = ClaudeCLILocator.findExecutable(customPath: claudeCLIPath.isEmpty ? nil : claudeCLIPath)
     }
 
-    func runPromptCoach(targetKind: String, sessionId: String?, days: Int?, sinceLastReview: Bool) {
-        guard !isRunningCoach else { return }
+    /// The way to a model that the settings give, with the API key when it needs one. Without any, it
+    /// says what is missing and returns nil.
+    private func readyCoachBackend() -> (backend: ResolvedCoachBackend, apiKey: String?)? {
         refreshAPIKeyStatus()
         refreshClaudeCLIStatus()
 
@@ -507,7 +518,7 @@ final class AppStore {
                     "Anthropic API キーが未設定です。設定画面の「API キー」タブで登録してください。",
                     "Anthropic API key is not configured. Open Settings → API Keys to add one."
                 )
-                return
+                return nil
             }
         case .claudeCLI:
             break
@@ -528,8 +539,13 @@ final class AppStore {
                     "Neither an Anthropic API key nor claude CLI is available. Configure one in Settings → API Keys."
                 )
             }
-            return
+            return nil
         }
+        return (backend, apiKey)
+    }
+
+    func runPromptCoach(targetKind: String, sessionId: String?, days: Int?, sinceLastReview: Bool) {
+        guard !isRunningCoach, let (backend, apiKey) = readyCoachBackend() else { return }
 
         let effectiveSessionId = targetKind == "session" ? sessionId : nil
         let sinceISO: String? = sinceLastReview
@@ -613,6 +629,77 @@ final class AppStore {
                 self.noticeMessage = self.l.t("振り返りをキャンセルしました。", "Prompt review cancelled.")
             } catch {
                 self.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    // MARK: - Setup Optimizer
+
+    func refreshOptimizerReports() {
+        optimizerReports = SetupOptimizerStore.loadReports(paths: paths)
+        if !optimizerReports.contains(where: { $0.id == selectedOptimizerReportId }) {
+            selectedOptimizerReportId = optimizerReports.first?.id
+        }
+    }
+
+    func deleteOptimizerReport(_ report: PromptCoachReport) {
+        do {
+            try SetupOptimizerStore.deleteReport(report, paths: paths)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        refreshOptimizerReports()
+    }
+
+    func saveOptimizerDraft(_ draft: OptimizeDraft, to file: URL) {
+        do {
+            try draft.save(to: file)
+            noticeMessage = l.t("\(file.path) に保存しました。", "Saved to \(file.path).")
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func cancelOptimizer() {
+        optimizerTask?.cancel()
+    }
+
+    func runOptimizer(target: OptimizeTarget, category: OptimizeCategory, days: Int?, sinceLast: Bool) {
+        guard !isRunningOptimizer, let (resolved, apiKey) = readyCoachBackend() else { return }
+        let backend: SetupOptimizerRunner.Backend
+        switch resolved {
+        case .anthropicAPI: backend = .anthropicAPI(key: apiKey ?? "", model: analysisModel)
+        case .claudeCLI(let url): backend = .claudeCLI(url, model: claudeCLIPassModel ? analysisModel : nil)
+        case .unavailable: return
+        }
+        let request = OptimizeAnalyzeRequest(
+            target: target, accountId: selectedAccountId, days: days, since: sinceLast ? "last" : nil, category: category)
+        isRunningOptimizer = true
+        errorMessage = nil
+        optimizerProgressMessage = l.t("1/2 記録と設定を照合中…", "1/2 Comparing recordings with the setup…")
+        optimizerTask = Task {
+            defer {
+                isRunningOptimizer = false
+                optimizerProgressMessage = ""
+                optimizerTask = nil
+            }
+            do {
+                let analysis = try await supervisor.ensureClient().optimizeAnalyzeRaw(request)
+                try Task.checkCancellation()
+                optimizerProgressMessage = l.t("2/2 提案と下書きを作成中…", "2/2 Writing proposals and drafts…")
+                let result = try await SetupOptimizerRunner.run(
+                    analysisData: analysis, target: target, paths: paths, backend: backend, languageCode: language.effectiveCode)
+                refreshOptimizerReports()
+                selectedOptimizerReportId = result.report.id
+                noticeMessage = l.t(
+                    "レポートを作成しました（\(result.backend) · 提案 \(result.proposals) 件）。",
+                    "Report created (\(result.backend) · \(result.proposals) proposals).")
+            } catch {
+                if Task.isCancelled {
+                    noticeMessage = l.t("中止しました。", "Cancelled.")
+                } else {
+                    errorMessage = error.localizedDescription
+                }
             }
         }
     }

@@ -309,6 +309,22 @@ class MainTest {
   }
 
   @Test
+  void theSetupIsAnalyzedAndABadRequestIsToldApart(@TempDir Path dir) throws IOException {
+    Path home = home(dir);
+    queue(home, "busy", busyTranscript(dir, "busy"), true, null);
+    assertEquals(0, Main.run(new String[] {"ingest", "--home", home.toString()}));
+    JsonNode analysis =
+        new ObjectMapper().readTree(printed(0, "optimize", "session:busy", "--account", "acct-1", "--home", home.toString()));
+    assertEquals("session", analysis.path("scope").path("target").asText());
+    assertEquals(1, analysis.path("scope").path("sessions").asInt());
+    assertEquals(1, analysis.path("totals").path("prompts").asInt());
+    assertFalse(analysis.path("setup").path("known").asBoolean(), "whose machine this is was not said");
+    org.junit.jupiter.api.Assertions.assertThrows(
+        Main.UsageException.class,
+        () -> Main.run(new String[] {"optimize", "--category", "nope", "--account", "acct-1", "--home", home.toString()}));
+  }
+
+  @Test
   void sessionsAreDeletedByHowLongAgoTheyWereLastActive(@TempDir Path dir) throws IOException {
     Path home = home(dir);
     Path spool = home.resolve("spool");

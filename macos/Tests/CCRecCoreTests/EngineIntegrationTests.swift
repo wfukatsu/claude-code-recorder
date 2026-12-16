@@ -165,6 +165,13 @@ struct EngineIntegrationTests {
         let coachScope = analysisJSON?["scope"] as? [String: Any]
         #expect(coachScope?["sessionCount"] as? Int == 1)
 
+        // Setup optimizer E2E check.
+        let optimizeData = try await client.optimizeAnalyzeRaw(
+            OptimizeAnalyzeRequest(target: .session(sessionId), accountId: "acct-e2e"))
+        let optimized = try JSONSerialization.jsonObject(with: optimizeData) as? [String: Any]
+        #expect((optimized?["scope"] as? [String: Any])?["sessions"] as? Int == 1)
+        #expect((optimized?["setup"] as? [String: Any])?["known"] as? Bool == true)
+
         // Database purge dry-run by date range + project filter, then actual purge with VACUUM.
         let preview = try await client.purgeDatabase(
             PurgeRequest(

@@ -5,11 +5,13 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import dev.ccrec.extensions.ExtensionReport;
 import dev.ccrec.ingest.Ingester;
 import dev.ccrec.model.Account;
 import dev.ccrec.model.MessageRecord;
 import dev.ccrec.model.SessionRecord;
 import dev.ccrec.model.UsageRecord;
+import dev.ccrec.optimize.SetupOptimizer;
 import dev.ccrec.redact.Redactor;
 import dev.ccrec.store.RecordStore;
 import dev.ccrec.store.ScalarDbRecordStore;
@@ -127,6 +129,7 @@ public final class Main {
       case "usage" -> main.usage();
       case "summary" -> main.summary();
       case "export" -> main.export();
+      case "optimize" -> main.optimize();
       case "ui" -> main.ui();
       case "daemon" -> main.daemon();
       default -> throw new UsageException("unknown command: " + args[0]);
@@ -505,6 +508,45 @@ public final class Main {
    * Tokens and API messages per model: of the sessions named, or else of the sessions {@code
    * sessions} would list with the same options — summed per account.
    */
+  /**
+   * What the recordings say about how Claude Code should be set up, as JSON: {@code optimize [all |
+   * session:<id> | <project folder>]} with {@code --days}, {@code --since}, {@code --until}, {@code
+   * --category}, {@code --limit} and {@code --account}.
+   */
+  private int optimize() throws IOException {
+    String target = positional.isEmpty() ? "all" : positional.get(0);
+    String session = target.startsWith("session:") ? target.substring("session:".length()) : null;
+    String project = session == null && !target.equals("all") ? target : null;
+    String own = currentAccountOrNull();
+    String accountId = options.getOrDefault("account", own);
+    if (accountId == null) {
+      throw new UsageException("whose sessions? --account is required without an identity");
+    }
+    try (RecordStore store = openStore()) {
+      ObjectNode analysis =
+          SetupOptimizer.analyze(
+              store,
+              home,
+              ExtensionReport.Places.ofThisMachine(),
+              new SetupOptimizer.Request(
+                  session != null ? "session" : project != null ? "project" : "all",
+                  session,
+                  project,
+                  accountId,
+                  options.containsKey("days") ? number("days", null) : null,
+                  options.get("since"),
+                  options.get("until"),
+                  options.get("category"),
+                  number("limit", "30"),
+                  accountId.equals(own)),
+              UiServer::inTimeOrder);
+      out.println(JSON.writerWithDefaultPrettyPrinter().writeValueAsString(analysis));
+      return 0;
+    } catch (IllegalArgumentException e) {
+      throw new UsageException(e.getMessage());
+    }
+  }
+
   private int usage() throws IOException {
     List<UsageRecord> rows = new ArrayList<>();
     int sessions;

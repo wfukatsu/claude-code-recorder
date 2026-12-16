@@ -178,18 +178,10 @@ public final class PromptCoachAnalyzer {
         String safeText = maskSecrets(rawText);
 
         if ("user_prompt".equals(kind) && MessageRecord.MAIN_AGENT.equals(m.agentId())) {
-          if (attrs.path("compact_summary").asBoolean(false)) {
+          if (!isHumanPrompt(m)) {
             continue;
           }
           String trimmed = rawText.trim();
-          if (trimmed.isEmpty() || trimmed.startsWith("<command-name>") || trimmed.startsWith("<task-notification>") || trimmed.startsWith("<local-command-")) {
-            continue;
-          }
-          String source = attrs.path("prompt_source").asText("");
-          String origin = attrs.path("origin").asText("");
-          if (!source.isEmpty() && !PROMPTED.contains(source) && !"human".equals(origin)) {
-            continue;
-          }
 
           // Security checks on prompt
           if (SECRET_PATTERN.matcher(rawText).find()) {
@@ -423,6 +415,24 @@ public final class PromptCoachAnalyzer {
     return root;
   }
 
+  /** Whether a record is a prompt a person gave the main thread, and neither a command nor a notice of Claude Code's. */
+  public static boolean isHumanPrompt(MessageRecord m) {
+    if (!"user_prompt".equals(m.kind()) || !MessageRecord.MAIN_AGENT.equals(m.agentId())) {
+      return false;
+    }
+    String text = m.preview() == null ? "" : m.preview().strip();
+    if (text.isEmpty()
+        || text.startsWith("<command-name>")
+        || text.startsWith("<task-notification>")
+        || text.startsWith("<local-command-")) {
+      return false;
+    }
+    JsonNode attributes = SessionSummary.attributes(m);
+    String source = attributes.path("prompt_source").asText("");
+    return !attributes.path("compact_summary").asBoolean(false)
+        && (source.isEmpty() || PROMPTED.contains(source) || "human".equals(attributes.path("origin").asText("")));
+  }
+
   private static Long resolveSince(Request req, long nowMs) {
     if (req.sinceIso() != null && !req.sinceIso().isBlank()) {
       String raw = req.sinceIso().strip();
@@ -533,7 +543,8 @@ public final class PromptCoachAnalyzer {
     if (excerpt != null && !excerpt.isEmpty()) node.put("excerpt", excerpt);
   }
 
-  private static boolean isApproval(String text) {
+  /** Whether a prompt only says to go on, and asks for no work of its own. */
+  public static boolean isApproval(String text) {
     if (text.length() > 40) return false;
     String[] parts = text.split("[、,。.!！?？\\n]+");
     int count = 0;
@@ -544,6 +555,11 @@ public final class PromptCoachAnalyzer {
       if (!APPROVAL_PIECE.matcher(t).matches()) return false;
     }
     return count > 0;
+  }
+
+  /** Whether a prompt sets Claude right about what it just did. */
+  public static boolean isCorrection(String text) {
+    return CORRECTION.matcher(text.strip()).find();
   }
 
   private static boolean isPromptRate(String id) {
@@ -577,7 +593,7 @@ public final class PromptCoachAnalyzer {
   }
 
   /** Masks known secret patterns down to a short prefix + `****` so no secret value ever leaves analysis. */
-  static String maskSecrets(String text) {
+  public static String maskSecrets(String text) {
     if (text == null || text.isEmpty()) return "";
     Matcher m = SECRET_PATTERN.matcher(text);
     StringBuilder sb = new StringBuilder();

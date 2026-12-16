@@ -215,6 +215,7 @@ All existing `UiServer` endpoints (`/api/accounts`, `/api/sessions`, `/api/sessi
 | `GET /api/extensions/usage` | Recorded use of each of them, and items only the recordings have | Reads every session of the period, so it comes after the list; the client waits up to 300 s (`account`, `days`) |
 | `GET /api/extensions/detail` | One item with its text | Takes the `id` of a listed item, never a path |
 | `POST /api/coach/analyze` | Quantitative `prompt-coach` analysis JSON | Read-only session analysis with secret masking and baseline comparison for in-app review execution |
+| `POST /api/optimize/analyze` | Recordings compared with the Claude Code setup: candidates with evidence and drafts | Read-only, masked; reads every session of the period, so the client waits up to 300 s. [What it returns](reference.md#the-setup-optimizer) |
 
 ### 5.3 JVM Tuning and Lifecycle Modes
 
@@ -320,7 +321,8 @@ In addition to `CCREC_DISABLE=1`, if `~/.ccrec/paused` exists, `ccrec hook` exit
 │ ▸ DB Purge   │  - Coach: prompt-coach reports & trend charts           │
 │ ▸ Status     │  - Database Purge: Range selection with a dry run       │
 │ ▸ Extensions │  - Status: Doctor checks + Queue + Live ingest log      │
-│              │  - Extensions: Sortable Table ⇄ Detail                  │
+│ ▸ Optimizer  │  - Extensions: Sortable Table ⇄ Detail                  │
+│              │  - Optimizer: setup-optimizer reports & drafts          │
 │ ──────────── │                                                         │
 │ Account ▾    │                                                         │
 │ [alice@...]  │                                                         │
@@ -346,6 +348,9 @@ In addition to `CCREC_DISABLE=1`, if `~/.ccrec/paused` exists, `ccrec hook` exit
 7. **Extensions**:
    - Lists Claude Code's skills, commands, rules, CLAUDE.md files and subagents with three separate states: installed, enabled, used. What is enabled and has no recorded use comes first. Search, filters and column sorting.
    - The list appears first and the usage follows. The detail pane shows the text, the reason for the state, the use, and the sessions, which open on a click. Read-only. [What the states mean](reference.md#extensions-of-claude-code).
+8. **Setup Optimizer**:
+   - Runs for all sessions, a project or a session, over a period and a category, with the same backend, key and model as Prompt Coach. Reports and runs are the same files as the `setup-optimizer` skill's (`0600`), so each goes on from the other's runs.
+   - Markdown preview and raw text, copying, and deletion of reports. A draft is saved after a confirmation, only to a file of Claude Code's setup, since its path comes from a model, and never over a file that exists.
 
 ### 7.4 Settings Window (`Settings` / `Cmd+,`)
 
@@ -370,7 +375,7 @@ In addition to `CCREC_DISABLE=1`, if `~/.ccrec/paused` exists, `ccrec hook` exit
 |---|---|
 | `⌘K` | Focus session search |
 | `⌘F` | Find within open session |
-| `⌘1` – `⌘7` | Switch sidebar section (Sessions / Usage / Network / Coach / Database Purge / Status / Extensions) |
+| `⌘1` – `⌘8` | Switch sidebar section (Sessions / Usage / Network / Coach / Database Purge / Status / Extensions / Setup Optimizer) |
 | `⌘R` | Refresh view / inspect queue |
 | `⇧⌘E` | Export selected session as Markdown |
 | `⌘⌫` | Delete selected session(s) (with confirmation) |
@@ -388,6 +393,7 @@ claude-code-recorder/
 ├── engine/                       # Existing Java engine (daemon mode + API additions)
 ├── src/                          # Existing Node.js CLI (kept for Linux / npm users)
 ├── skills/prompt-coach/          # Existing Claude Code skill
+├── skills/setup-optimizer/       # Claude Code skill behind the Setup Optimizer screen
 └── macos/                        # Native macOS app project
     ├── Package.swift             # SwiftPM (Swift 6 Strict Concurrency)
     ├── project.yml               # XcodeGen (CCRec.app bundle generation)

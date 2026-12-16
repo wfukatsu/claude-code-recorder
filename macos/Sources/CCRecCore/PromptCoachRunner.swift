@@ -283,7 +283,7 @@ public enum PromptCoachRunner {
         )
     }
 
-    private static func runClaudePrint(
+    static func runClaudePrint(
         executable: URL,
         prompt: String,
         model: String?
@@ -460,13 +460,14 @@ public enum PromptCoachRunner {
 
     // MARK: - Anthropic Messages API
 
-    private static func callAnthropic(
+    static func callAnthropic(
         endpoint: URL,
         apiKey: String,
         model: String,
         system: String,
         userMessage: String,
-        timeout: TimeInterval
+        timeout: TimeInterval,
+        maxTokens: Int = 6144
     ) async throws -> (text: String, inputTokens: Int, outputTokens: Int) {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = timeout
@@ -477,7 +478,7 @@ public enum PromptCoachRunner {
 
         let bodyObj: [String: Any] = [
             "model": model,
-            "max_tokens": 6144,
+            "max_tokens": maxTokens,
             "system": system,
             "messages": [
                 ["role": "user", "content": userMessage]
