@@ -99,6 +99,7 @@ final class SkillCandidates {
       taken.add(new LinkedHashSet<>(group));
       List<String> steps = entry.getKey();
       Candidate candidate = candidate("repeated-sequence", "Skill for a sequence run " + group.size() + " times: " + String.join(" → ", steps), group);
+      candidate.subject = String.join(" → ", steps);
       candidate.why =
           "The same steps in the same order in " + group.size() + " turns of " + candidate.sessions.size()
               + " sessions: " + String.join(" → ", steps) + ". A Skill, or a script it calls, does them in one go.";

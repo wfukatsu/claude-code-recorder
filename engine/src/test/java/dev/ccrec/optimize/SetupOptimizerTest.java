@@ -174,6 +174,7 @@ class SetupOptimizerTest {
     }
     JsonNode found = only("skills", "repeated-sequence");
     assertTrue(found.path("why").asText().contains("Bash(npm run build) → Bash(docker push) → Bash(kubectl get)"), found.toString());
+    assertTrue(found.path("key").asText().endsWith("|Bash(npm run build) → Bash(docker push) → Bash(kubectl get)"), "all of its steps tell it from others");
   }
 
   @Test
