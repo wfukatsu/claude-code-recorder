@@ -222,7 +222,6 @@ public struct OptimizeProposal: Codable, Equatable, Sendable {
 
 public struct SetupOptimizerResult: Equatable, Sendable {
     public let report: PromptCoachReport
-    public let proposals: Int
     public let inputTokens: Int
     public let outputTokens: Int
     public let backend: String
@@ -271,7 +270,7 @@ public enum SetupOptimizerRunner {
         try CCRecPaths.writeOwnerOnlyAtomic(Data((markdown + "\n").utf8), to: url)
         _ = try SetupOptimizerStore.saveRun(paths: paths, target: target, analysis: analysis, proposals: proposals, report: url)
         return SetupOptimizerResult(
-            report: PromptCoachReport(url: url, modifiedAt: Date(), markdown: markdown), proposals: proposals.count,
+            report: PromptCoachReport(url: url, modifiedAt: Date(), markdown: markdown),
             inputTokens: answer.inputTokens, outputTokens: answer.outputTokens, backend: name)
     }
 
@@ -350,7 +349,8 @@ public enum SetupOptimizerRunner {
         …
         ````
 
-        For a file that exists, give only the part to add, as it is to stand in the file.
+        For a file that exists, give only the part to add, as it is to stand in the file. For a JSON
+        file that is a whole object in braces, with only the keys to merge, so that it is valid JSON by itself.
 
         At the very end, add the ids of the candidates you proposed, with your titles:
         <proposals_json>

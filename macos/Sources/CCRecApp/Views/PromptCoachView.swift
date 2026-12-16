@@ -289,7 +289,7 @@ struct PromptCoachView: View {
                 }
             }
             .padding(12)
-            .frame(minWidth: 290, idealWidth: 330, maxWidth: 400)
+            .frame(minWidth: 290, idealWidth: 330, maxWidth: 400, maxHeight: .infinity, alignment: .top)
             .background(CCRecTheme.surface)
 
             // Right: Trend chart + Markdown report reader
@@ -366,6 +366,7 @@ struct PromptCoachView: View {
                 }
                 .padding(18)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(CCRecTheme.canvas)
         }
         .onAppear {

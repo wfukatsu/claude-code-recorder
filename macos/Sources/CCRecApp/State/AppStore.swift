@@ -691,9 +691,10 @@ final class AppStore {
                     analysisData: analysis, target: target, paths: paths, backend: backend, languageCode: language.effectiveCode)
                 refreshOptimizerReports()
                 selectedOptimizerReportId = result.report.id
+                let drafts = OptimizeDraft.all(in: result.report.markdown).count
                 noticeMessage = l.t(
-                    "レポートを作成しました（\(result.backend) · 提案 \(result.proposals) 件）。",
-                    "Report created (\(result.backend) · \(result.proposals) proposals).")
+                    "レポートを作成しました（\(result.backend) · 下書き \(drafts) 件）。",
+                    "Report created (\(result.backend) · drafts: \(drafts)).")
             } catch {
                 if Task.isCancelled {
                     noticeMessage = l.t("中止しました。", "Cancelled.")
