@@ -107,7 +107,7 @@ public final class UiServer implements AutoCloseable {
   private final JsonNode launcher;
   private final IngestHandler ingestHandler;
   private final ImportHandler importHandler;
-  private final ExtensionReport extensions;
+  private final ExtensionReport extensionReport;
   private final long startedAtMs = System.currentTimeMillis();
   private final HttpServer server;
   private final ExecutorService workers =
@@ -182,7 +182,7 @@ public final class UiServer implements AutoCloseable {
       ImportHandler importHandler,
       ExtensionReport.Places places)
       throws IOException {
-    this.extensions = new ExtensionReport(places);
+    this.extensionReport = new ExtensionReport(places);
     this.store = store;
     this.currentAccountId = currentAccountId;
     this.token = token;
@@ -1090,7 +1090,7 @@ public final class UiServer implements AutoCloseable {
           200,
           extensionUsage(query.getOrDefault("account", currentAccountId), number(query, "days", 30, 3650)));
     } else if (path.equals("extensions/detail")) {
-      Optional<ObjectNode> detail = extensions.detail(query.getOrDefault("id", ""), workingFolders());
+      Optional<ObjectNode> detail = extensionReport.detail(query.getOrDefault("id", ""), workingFolders());
       if (detail.isPresent()) {
         json(exchange, 200, detail.get());
       } else {
@@ -1250,7 +1250,7 @@ public final class UiServer implements AutoCloseable {
     String reason = notInstalledReason(accountId);
     ObjectNode node;
     if (reason == null) {
-      node = extensions.list(workingFolders());
+      node = extensionReport.list(workingFolders());
     } else {
       node = JSON.createObjectNode();
       node.put("unreadable", 0);
@@ -1265,7 +1265,7 @@ public final class UiServer implements AutoCloseable {
     Set<String> excluded = new java.util.HashSet<>();
     readConfig().path("exclude").forEach(entry -> excluded.add(entry.asText()));
     ObjectNode node =
-        extensions.usage(
+        extensionReport.usage(
             ExtensionUsage.of(store, accountId, days, MAX_SESSIONS, UiServer::inTimeOrder),
             reason == null ? workingFolders() : null,
             excluded);

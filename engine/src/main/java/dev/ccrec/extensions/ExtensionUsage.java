@@ -102,7 +102,7 @@ public record ExtensionUsage(
     return new ExtensionUsage(counter.uses(), spent, counter.signals, scanned, capped);
   }
 
-  private static long lastActivity(SessionRecord session) {
+  static long lastActivity(SessionRecord session) {
     return session.endedAt() != null ? session.endedAt() : session.startedAt();
   }
 

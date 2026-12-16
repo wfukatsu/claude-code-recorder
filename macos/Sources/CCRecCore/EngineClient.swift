@@ -47,10 +47,7 @@ public actor EngineClient {
     }
 
     public func sessions(account: String? = nil, limit: Int = 200) async throws -> [SessionItem] {
-        var items = [URLQueryItem(name: "limit", value: String(limit))]
-        if let account, !account.isEmpty {
-            items.append(URLQueryItem(name: "account", value: account))
-        }
+        let items = [URLQueryItem(name: "limit", value: String(limit))] + accountItem(account)
         return try await get("/api/sessions", query: items)
     }
 
@@ -141,10 +138,7 @@ public actor EngineClient {
     }
 
     public func crossSessionNetwork(account: String? = nil, days: Int = 30) async throws -> CrossSessionNetworkResponse {
-        var items = [URLQueryItem(name: "days", value: String(days))]
-        if let account, !account.isEmpty {
-            items.append(URLQueryItem(name: "account", value: account))
-        }
+        let items = [URLQueryItem(name: "days", value: String(days))] + accountItem(account)
         return try await get("/api/network/summary", query: items)
     }
 
@@ -198,13 +192,10 @@ public actor EngineClient {
     }
 
     public func usageBySkill(account: String? = nil, days: Int = 30, includeInferred: Bool = true) async throws -> SkillUsageResponse {
-        var items = [
+        let items = [
             URLQueryItem(name: "days", value: String(days)),
             URLQueryItem(name: "inferred", value: includeInferred ? "1" : "0"),
-        ]
-        if let account, !account.isEmpty {
-            items.append(URLQueryItem(name: "account", value: account))
-        }
+        ] + accountItem(account)
         return try await get("/api/usage/by-skill", query: items)
     }
 

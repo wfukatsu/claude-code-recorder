@@ -275,7 +275,7 @@ public final class ExtensionReport {
         ObjectNode of = sessionsNode.putObject(session.sessionId());
         of.put("title", session.title());
         of.put("startedAt", session.startedAt());
-        of.put("lastAt", session.endedAt() != null ? session.endedAt() : session.startedAt());
+        of.put("lastAt", ExtensionUsage.lastActivity(session));
         of.put("projectPath", session.projectPath());
       }
     }
@@ -377,7 +377,6 @@ public final class ExtensionReport {
     }
   }
 
-  /** Finds the item each use is of. */
   private final class Match {
     final ExtensionUsage usage;
     final Map<String, Row> rows = new LinkedHashMap<>();

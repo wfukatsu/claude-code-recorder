@@ -134,10 +134,9 @@ public record ExtensionInventory(List<ExtensionItem> items, int unreadable) {
       instructions(agents, place, top);
     }
 
-    /** What a {@code .claude} folder holds. */
     private void folder(Path folder, Place place) {
       skills(folder.resolve("skills"), place);
-      markdown(folder.resolve("commands"), (file, inside) -> add(Kind.COMMAND, file, inside.replace('/', ':'), place));
+      commands(folder.resolve("commands"), place);
       markdown(folder.resolve("agents"), (file, inside) -> agent(file, "", place));
       markdown(
           folder.resolve("rules"),
