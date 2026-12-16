@@ -31,5 +31,10 @@ let package = Package(
             dependencies: ["CCRecCore"],
             path: "Tests/CCRecCoreTests"
         ),
+        .testTarget(
+            name: "CCRecAppTests",
+            dependencies: ["CCRecApp", "CCRecCore"],
+            path: "Tests/CCRecAppTests"
+        ),
     ]
 )
