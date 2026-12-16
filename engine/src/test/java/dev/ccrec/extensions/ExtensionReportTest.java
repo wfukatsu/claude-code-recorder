@@ -236,6 +236,22 @@ class ExtensionReportTest {
   }
 
   @Test
+  void aRepositoryDoesNotShowTheNamesInAFolderOutsideItself() throws IOException {
+    Path outside = dir.resolve("outside");
+    write(outside.resolve("SKILL.md"), "x");
+    write(outside.resolve("private.txt"), "x");
+    skill(shop.resolve(".claude"), "pack");
+    write(shop.resolve(".claude/skills/pack/own.txt"), "x");
+    Files.createSymbolicLink(shop.resolve(".claude/skills/trick"), outside);
+    Files.createDirectories(config.resolve("skills"));
+    Files.createSymbolicLink(config.resolve("skills/mine"), outside);
+    JsonNode items = report.list(List.of(shop));
+    assertEquals(0, detail(item(items, "trick").path("id").asText()).path("files").size());
+    assertEquals("own.txt", detail(item(items, "pack").path("id").asText()).path("files").path(0).path("path").asText());
+    assertEquals("private.txt", detail(item(items, "mine").path("id").asText()).path("files").path(0).path("path").asText());
+  }
+
+  @Test
   void ofAnotherAccountOnlyTheRecordsAreShown() throws IOException {
     skill(config, "tidy");
     use(How.SKILL, "tidy", null, 3, 50);

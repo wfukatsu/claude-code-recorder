@@ -184,7 +184,7 @@ The macOS app's "Extensions" screen compares what is installed with what was rec
 - From `CLAUDE_CONFIG_DIR` (`~/.claude` by default), from the projects that have recordings and still exist, and from the installed version of each plugin.
 - In a project, only the folders from the recorded working directory up to the top of the repository are looked at. A file further down, such as a subfolder's `CLAUDE.md`, is listed once a recording shows that it was loaded.
 
-- Outside its repository, a project's imports and links are followed to Markdown files only.
+- Outside its repository, a project's imports and links are followed to Markdown files only, and the files beside a skill are not listed.
 
 Not listed unless a use was recorded: built-in skills, skills and plugins synced from claude.ai, those of MCP servers, and commands written inside a plugin's manifest. Extensions an organization distributes are not looked for.
 

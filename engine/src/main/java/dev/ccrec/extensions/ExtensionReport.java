@@ -173,7 +173,7 @@ public final class ExtensionReport {
     item.paths().forEach(node.putArray("appliesTo")::add);
     node.put("importedBy", item.importedBy() == null ? null : item.importedBy().toString());
     if (item.kind() == Kind.SKILL) {
-      files(item.file(), node);
+      files(item, node);
     }
     return Optional.of(node);
   }
@@ -184,12 +184,20 @@ public final class ExtensionReport {
     return known != null ? known : found.get(id);
   }
 
-  /** The files beside a SKILL.md, up to a number that can be shown. */
-  private static void files(Path skill, ObjectNode node) {
+  /**
+   * The files beside a SKILL.md, up to a number that can be shown. None when a repository links the
+   * folder to one outside itself: the names there are not the repository's to show.
+   */
+  private static void files(ExtensionItem skill, ObjectNode node) {
     TreeMap<String, Long> files = new TreeMap<>();
     boolean[] more = new boolean[1];
     try {
-      Path folder = skill.getParent().toRealPath();
+      Path folder = skill.file().getParent().toRealPath();
+      if (skill.project() != null && !folder.startsWith(skill.project().toRealPath())) {
+        node.putArray("files");
+        node.put("moreFiles", false);
+        return;
+      }
       Files.walkFileTree(
           folder,
           new SimpleFileVisitor<>() {
