@@ -1037,7 +1037,8 @@ public final class UiServer implements AutoCloseable {
             body.path("until").asText(null),
             body.path("category").asText("all"),
             body.path("limit").asInt(30),
-            notInstalledReason(accountId) == null);
+            notInstalledReason(accountId) == null,
+            body.path("about").asText(null));
     ObjectNode analysis;
     try {
       analysis = oneAtATime(() -> SetupOptimizer.analyze(store, home, places, request, UiServer::inTimeOrder));

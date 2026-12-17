@@ -41,6 +41,9 @@ public final class SetupOptimizer {
   private static final int MAX_SESSIONS = 1000;
   private static final int MAX_CANDIDATES = 100;
   private static final int LISTED = 15;
+  private static final int MOST_RELATED = 20;
+  private static final int SHORTEST_RELATED = 10;
+  private static final double RELATED = 0.2;
   /** Only over so long a time and so many sessions does not having been used mean much. */
   private static final long LONG_PERIOD_MS = 14 * 86_400_000L;
   private static final int MANY_SESSIONS = 10;
@@ -53,6 +56,7 @@ public final class SetupOptimizer {
    *     or all of {@code days} when there is none; or null
    * @param category one of {@link Candidate#CATEGORIES}, or {@code all}
    * @param ownAccount whether the recordings are of the person whose setup is on this machine
+   * @param about what the person wants an extension for, to list the prompts that are about it; or null
    */
   public record Request(
       String target,
@@ -64,7 +68,23 @@ public final class SetupOptimizer {
       String until,
       String category,
       int limit,
-      boolean ownAccount) {}
+      boolean ownAccount,
+      String about) {
+
+    public Request(
+        String target,
+        String sessionId,
+        String project,
+        String accountId,
+        Integer days,
+        String since,
+        String until,
+        String category,
+        int limit,
+        boolean ownAccount) {
+      this(target, sessionId, project, accountId, days, since, until, category, limit, ownAccount, null);
+    }
+  }
 
   private SetupOptimizer() {}
 
@@ -146,6 +166,9 @@ public final class SetupOptimizer {
     node.set("totals", totals(turns));
     node.set("setup", setup.json());
     node.set("signals", signals(evidence));
+    if (request.about() != null && !request.about().isBlank()) {
+      node.set("related", related(turns, request.about()));
+    }
     if (last != null) {
       node.set("comparison", History.compare(last, candidates, active.sessions().size()));
     }
@@ -160,6 +183,48 @@ public final class SetupOptimizer {
       list.add(candidate.json(candidate.category + "-" + numbers.merge(candidate.category, 1, Integer::sum)));
     }
     return node;
+  }
+
+  /** What the person asked for before that is about the same, closest first, and what Claude then did. */
+  private static ArrayNode related(List<Turn> turns, String about) {
+    record Match(Turn turn, double score) {}
+    Set<String> wanted = Similarity.grams(about);
+    List<Match> matches = new ArrayList<>();
+    for (Turn turn : turns) {
+      if (turn.prompt == null || !turn.byPerson) {
+        continue;
+      }
+      Set<String> grams = Similarity.grams(turn.prompt);
+      // Next to nothing said is in anything: "yes" is about no subject.
+      if (grams.size() >= SHORTEST_RELATED) {
+        double score = Similarity.within(wanted, grams);
+        if (score >= RELATED) {
+          matches.add(new Match(turn, score));
+        }
+      }
+    }
+    matches.sort(
+        Comparator.comparingDouble(Match::score).reversed().thenComparing(match -> match.turn().at, Comparator.reverseOrder()));
+    ArrayNode list = JSON.createArrayNode();
+    for (Match match : matches.subList(0, Math.min(MOST_RELATED, matches.size()))) {
+      Turn turn = match.turn();
+      ObjectNode one = list.addObject();
+      one.put("sessionId", turn.session.sessionId());
+      one.put("at", Instant.ofEpochMilli(turn.at).toString());
+      one.put("project", turn.project == null ? null : turn.project.toString());
+      one.put("prompt", Masking.quote(turn.prompt, 600));
+      ArrayNode steps = one.putArray("steps");
+      turn.steps.stream()
+          .map(Turn.Step::key)
+          .filter(Objects::nonNull)
+          .distinct()
+          .limit(LISTED)
+          .forEach(key -> steps.add(Masking.quote(key, 80)));
+      if (turn.correctedBy != null) {
+        one.put("correctedBy", Masking.quote(turn.correctedBy.prompt, 300));
+      }
+    }
+    return list;
   }
 
   private static boolean wants(String category, String one) {
