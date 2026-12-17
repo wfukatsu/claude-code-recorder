@@ -176,7 +176,7 @@ The API is as follows. Every request needs the token.
 
 ## Extensions of Claude Code
 
-The macOS app's "Extensions" screen compares what is installed with what was recorded. It reads Claude Code's files and settings at each request, keeps them in memory, and writes nothing.
+The macOS app's "Extensions" screen compares what is installed with what was recorded. It reads Claude Code's files and settings at each request, and keeps them in memory. The engine writes nothing; what you change, the app changes after you agree ([manual](manual.md#making-managing-and-sharing-extensions-macos-app)).
 
 ### What is listed
 
@@ -226,7 +226,7 @@ Files that are only in iCloud Drive are not downloaded; they are counted among t
 
 ## The setup optimizer
 
-`ccrec optimize` and `POST /api/optimize/analyze` give the same JSON. The endpoint takes `target` (`all`, `project`, `session`), `project`, `sessionId`, `accountId`, `days` or `since`, `until`, `category` and `limit`, and asks for the same proof as a deletion, though it changes nothing.
+`ccrec optimize` and `POST /api/optimize/analyze` give the same JSON. The endpoint takes `target` (`all`, `project`, `session`), `project`, `sessionId`, `accountId`, `days` or `since`, `until`, `category` and `limit`. The endpoint alone also takes `about`, what an extension is wanted for, and then lists the earlier prompts about it in `related`, with what was done and what was set right (20 at most). It asks for the same proof as a deletion, though it changes nothing.
 
 | Key | What |
 |---|---|

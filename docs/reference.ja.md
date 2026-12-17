@@ -176,7 +176,7 @@ API は次のとおりです。どれもトークンが必要です。
 
 ## Claude Code の拡張機能
 
-macOS アプリの「拡張機能」画面は、設置されているものと記録を突き合わせます。Claude Code のファイルと設定を要求のたびに読み、メモリだけに置きます。どこにも書き込みません。
+macOS アプリの「拡張機能」画面は、設置されているものと記録を突き合わせます。Claude Code のファイルと設定を要求のたびに読み、メモリだけに置きます。エンジンは何も書き込みません。変更は、確認のあとにアプリが行います（[操作マニュアル](manual.ja.md#拡張機能を作る管理する配るmacos-アプリ)）。
 
 ### 一覧に出るもの
 
@@ -225,7 +225,7 @@ iCloud Drive にだけあるファイルはダウンロードせず、「読み�
 
 ## 設定の最適化
 
-`ccrec optimize` と `POST /api/optimize/analyze` は、同じ JSON を返します。API は `target`（`all`、`project`、`session`）、`project`、`sessionId`、`accountId`、`days` または `since`、`until`、`category`、`limit` を受け取ります。何も変更しませんが、削除と同じ確認を求めます。
+`ccrec optimize` と `POST /api/optimize/analyze` は、同じ JSON を返します。API は `target`（`all`、`project`、`session`）、`project`、`sessionId`、`accountId`、`days` または `since`、`until`、`category`、`limit` を受け取ります。API だけが受け取る `about` に作りたいものを書くと、それに近い過去のプロンプトが `related` に入ります（実行した操作と、あとで直された内容付き。最大 20 件）。何も変更しませんが、削除と同じ確認を求めます。
 
 | キー | 内容 |
 |---|---|

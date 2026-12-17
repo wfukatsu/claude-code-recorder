@@ -347,7 +347,12 @@ In addition to `CCREC_DISABLE=1`, if `~/.ccrec/paused` exists, `ccrec hook` exit
    - Active hook spool table and trailing 60-line ingest log viewer.
 7. **Extensions**:
    - Lists Claude Code's skills, commands, rules, CLAUDE.md files and subagents with three separate states: installed, enabled, used. What is enabled and has no recorded use comes first. Search, filters and column sorting.
-   - The list appears first and the usage follows. The detail pane shows the text, the reason for the state, the use, and the sessions, which open on a click. Read-only. [What the states mean](reference.md#extensions-of-claude-code).
+   - The list appears first and the usage follows. The detail pane shows the text, the reason for the state, the use, and the sessions, which open on a click. [What the states mean](reference.md#extensions-of-claude-code).
+   - Every change goes through a confirmation with the target, the scope, and the command or the difference in the settings. Plugins are changed only with `claude plugin … --json`, a project's in that project's folder, and never with `-y`.
+   - In a settings file only the one value is replaced in the text, so that order and layout stay. A copy is kept, links and modes are preserved, and nothing is written when the file is not valid JSON or changed after the confirmation. Automatic updates are set in `extraKnownMarketplaces` when the marketplace is declared there, otherwise in `known_marketplaces.json`.
+   - Personal and project skills, commands, subagents and rules can be made, edited, copied, moved and put into the Trash, only where Claude Code reads them.
+   - Making starts from a candidate of `/api/optimize/analyze` or from the person's request (`about`). The model's answer opens as a draft in the editor, and the person saves it.
+   - A package is a marketplace folder with its plugins, and a ZIP. Lines that look like secrets, home paths and email addresses are shown and have to be confirmed.
 8. **Setup Optimizer**:
    - Runs for all sessions, a project or a session, over a period and a category, with the same backend, key and model as Prompt Coach. Reports and runs are the same files as the `setup-optimizer` skill's (`0600`), so each goes on from the other's runs.
    - Markdown preview and raw text, copying, and deletion of reports. A draft is saved after a confirmation, only to a file of Claude Code's setup, since its path comes from a model, and never over a file that exists.
