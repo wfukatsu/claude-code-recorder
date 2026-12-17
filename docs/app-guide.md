@@ -22,7 +22,7 @@ For the command line and the browser, see the [manual](manual.md). What exactly 
 | Check that recording works | [Status](#status), [The menu bar](#the-menu-bar) |
 | Change what is recorded and how the app behaves | [Settings](#settings) |
 
-The app follows the language set under Settings → General. The Status screen, the menu bar window and the names of the engine modes are in Japanese only for now; this guide gives their meaning in English.
+The app follows the language set under Settings → General.
 
 ## Installing
 
@@ -77,6 +77,7 @@ Other keys:
 
 | Key | What it does |
 |---|---|
+| `⌘0` | Open the main window, or bring it to the front |
 | `⌘R` | Ingest now |
 | `⌘K` | Search the sessions |
 | `⌘F` | Search in the open conversation |
@@ -272,9 +273,9 @@ Compares the recordings with your setup, and proposes skills, lines for `CLAUDE.
 
 ## Status
 
-![The Status screen, in Japanese: the checks at the top, the environment below](images/en/app-status.jpg)
+![The Status screen: the checks at the top, the environment below](images/en/app-status.jpg)
 
-The screen is in Japanese only for now. From the top it shows whether the hooks are installed, whether any session is waiting to be recorded, whether the queue can be read, and the state of the engine; then the environment, the sessions the hooks hold, and the ingest log. The buttons at the top right are Ingest Now and Refresh.
+From the top, the screen shows whether the hooks are installed, whether any session is waiting to be recorded, whether the queue can be read, and the state of the engine; then the environment, the sessions the hooks hold, and the ingest log. The buttons at the top right are Ingest Now and Refresh.
 
 When the four checks are all green, recording works. Otherwise:
 
@@ -288,9 +289,9 @@ If that does not help, look at the ingest log at the bottom, and at [When someth
 
 ## The menu bar
 
-<img src="images/en/app-menubar.jpg" alt="The menu bar window, in Japanese: the state of the recording, today's usage, the latest sessions" width="320" />
+<img src="images/en/app-menubar.jpg" alt="The menu bar window: the state of the recording, today's usage, the latest sessions" width="320" />
 
-Click the icon in the menu bar to do these without opening the window. This part is in Japanese only for now.
+Click the icon in the menu bar to do these without opening the window.
 
 - See at the top whether it is recording. The button beside it pauses and resumes; see the note below.
 - See today's cost, output tokens and number of sessions.
@@ -301,8 +302,10 @@ With the main window closed, the app stays in the menu bar and recording goes on
 
 **About pausing**
 
-- Pausing puts recording off. If you go on with the same session after resuming, what happened in between is recorded too. For work that must not be recorded, [leave it out](manual.md#6-choosing-what-is-not-recorded) instead.
-- Pausing has no effect on the hooks of the `ccrec` from npm. You have those if the hooks in `~/.claude/settings.json` mention `ccrec.js`. To change to the hooks of the app, click "Uninstall" and then "Install" under Settings → Hooks.
+- What you and Claude say while recording is paused is not recorded, also when you go on with the same session after resuming, and when you import it later. Claude Code's own transcript still has it.
+- Two things still cover the whole session: the time it began, and the cost total that Claude Code itself writes into the transcript from time to time.
+- It applies to every session on this Mac, with the hooks of the app and with those of the `ccrec` from npm alike. In the terminal, `ccrec pause` and `ccrec resume` are the same switch.
+- Up to version 1.7.0, what was said during a pause was recorded once the session went on, and the hooks from npm did not pause. Update both the app and the `ccrec` from npm.
 
 ## Settings
 
@@ -320,7 +323,7 @@ Opens with `⌘,`.
 | Data | Importing past conversations, deleting old sessions together |
 
 - **Changes in the Recording tab** are saved with "Save Settings". Only pausing and placing a `.ccrec-ignore` take effect at once.
-- **The engine mode** has two choices. The first, the default, is the low-memory mode: the engine sleeps some time after the window is closed. The second keeps the engine running all the time.
+- **The engine mode** has two choices. "Low Memory", the default, puts the engine to sleep some time after the window is closed. "Always Resident" keeps it running all the time.
 - **Masking** covers credentials of known shapes only. Recordings may contain source code and credentials it missed, so on a shared Mac consider the Touch ID lock.
 
 ## Removing the app

@@ -106,7 +106,7 @@ Two sorts of thing are masked. It prefers leaving something in over masking by m
 - Tokens told by their prefix: Anthropic, OpenAI, AWS access key ids, GitHub, GitLab, Slack, Google, Stripe, npm, Hugging Face, SendGrid; JWTs; PEM private keys
 - Values told by where they stand (only the value is masked, what surrounds it stays): a password inside a URL (`postgres://app:[REDACTED]@host/db`), the values of an `Authorization` header and of `Bearer`, Azure's `AccountKey=`, an upper-case assignment whose name says it is a secret (`DB_PASSWORD=`, `AWS_SECRET_ACCESS_KEY=`, `GITHUB_TOKEN=` and the like)
 
-Leaving things out of the recording: the environment variable `CCREC_DISABLE=1`, or a file `.ccrec-ignore` at the top of a project. `.ccrec-ignore` applies in every directory below it, and a session it applied to once is not recorded to its end (`ccrec import` honours the same file).
+Leaving things out of the recording: the environment variable `CCREC_DISABLE=1`, or a file `.ccrec-ignore` at the top of a project. `.ccrec-ignore` applies in every directory below it, and a session it applied to once is not recorded to its end (`ccrec import` honours the same file). `ccrec pause` stops recording every session until `ccrec resume`: `~/.ccrec/paused` holds the time the pause began, `~/.ccrec/pauses.log` the times of each that ended, and reading a transcript, the engine leaves out the lines written during one, whenever it reads them (a line without a time goes with the one before it).
 
 ### Deleting recordings
 

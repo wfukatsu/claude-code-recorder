@@ -551,7 +551,7 @@ class RecorderTest {
       Ingester ingester =
           new Ingester(
               store, Redactor.standard(), Syncer.NONE, true, "host-1",
-              java.util.Set.of("context/hook_success", "thinking", "no-such-kind"));
+              java.util.Set.of("context/hook_success", "thinking", "no-such-kind"), dev.ccrec.ingest.Pauses.NONE);
       assertEquals(6, ingester.ingestSession(transcript, SESSION, ALICE).lines());
 
       List<MessageRecord> messages = store.messages(SESSION);

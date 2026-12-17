@@ -40,7 +40,7 @@ Get the package from the GitHub release and install it with `npm install`. The p
 
 ```bash
 gh release download --repo wfukatsu/claude-code-recorder --pattern '*.tgz'
-npm install -g ./claude-code-recorder-1.7.0.tgz
+npm install -g ./claude-code-recorder-1.8.0.tgz
 ```
 
 It can also be installed straight from the repository. The engine is then built during the install, which needs JDK 17 or later and a network connection.
@@ -143,7 +143,8 @@ Reports are kept in `~/.ccrec/setup-optimizer/`, readable by you only. `ccrec op
 
 | To | Do this |
 |---|---|
-| Record nothing for a while | Set the environment variable `CCREC_DISABLE=1` |
+| Record nothing for a while | Run `ccrec pause`, then `ccrec resume` (or the button in the macOS app's menu bar) |
+| Leave one run of Claude Code out | Set the environment variable `CCREC_DISABLE=1` |
 | Leave a project out | Put a file named `.ccrec-ignore` at the top of the project |
 | Leave out thinking, or some kinds of record | Set `recordThinking` or `exclude` in `~/.ccrec/config.json` |
 

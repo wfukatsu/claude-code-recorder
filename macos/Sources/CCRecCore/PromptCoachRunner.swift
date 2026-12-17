@@ -8,20 +8,34 @@ public enum PromptCoachError: Error, LocalizedError, Sendable {
     case anthropicHTTPError(Int, String)
     case invalidAnthropicResponse
 
-    public var errorDescription: String? {
+    public var errorDescription: String? { text(L10n(language: .en)) }
+
+    public func text(_ l: L10n) -> String {
         switch self {
         case .missingAPIKey:
-            return "Anthropic API キーが設定されていません。設定画面の「API キー」タブで登録するか、実行方式を claude -p にしてください。"
+            return l.t(
+                "Anthropic API キーが設定されていません。設定画面の「API キー」タブで登録するか、実行方式を claude -p にしてください。",
+                "There is no Anthropic API key. Add one in Settings → API Keys, or run the analysis with claude -p.")
         case .claudeCLINotFound:
-            return "claude コマンドが見つかりません。設定画面の「API キー」タブで claude のパスを指定するか、Anthropic API キーを登録してください。"
+            return l.t(
+                "claude コマンドが見つかりません。設定画面の「API キー」タブで claude のパスを指定するか、Anthropic API キーを登録してください。",
+                "The claude command was not found. Set its path in Settings → API Keys, or add an Anthropic API key there.")
         case .claudeCLIFailed(let code, let detail):
-            return "claude -p の実行に失敗しました (exit \(code)): \(detail)"
+            return l.t(
+                "claude -p の実行に失敗しました (exit \(code)): \(detail)",
+                "claude -p failed (exit \(code)): \(detail)")
         case .emptyAnalysis:
-            return "対象期間に分析できるセッションが見つかりませんでした。"
+            return l.t(
+                "対象期間に分析できるセッションが見つかりませんでした。",
+                "There is no session to analyze in this period.")
         case .anthropicHTTPError(let code, let message):
-            return "Anthropic API エラー (HTTP \(code)): \(message)"
+            return l.t(
+                "Anthropic API エラー (HTTP \(code)): \(message)",
+                "Anthropic API error (HTTP \(code)): \(message)")
         case .invalidAnthropicResponse:
-            return "有効な応答を取得できませんでした。"
+            return l.t(
+                "有効な応答を取得できませんでした。",
+                "The answer could not be used.")
         }
     }
 }

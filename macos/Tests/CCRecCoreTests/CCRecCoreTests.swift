@@ -76,6 +76,33 @@ struct CCRecCoreTests {
         }
     }
 
+    @Test("Each pause leaves the times it began and ended")
+    func pausesAreWrittenDown() throws {
+        try withTempDir { dir in
+            let paths = CCRecPaths(home: dir.appendingPathComponent("home", isDirectory: true), claudeConfigDir: dir)
+            func at(_ text: String) -> Date { SpoolQueue.parseISO8601(text)! }
+
+            try paths.setPaused(false)
+            try paths.setPaused(true, now: at("2026-12-01T01:00:00.000Z"))
+            // Asked for again, it began when it began.
+            try paths.setPaused(true, now: at("2026-12-01T02:00:00.000Z"))
+            try paths.setPaused(false, now: at("2026-12-01T03:00:00.000Z"))
+            // As up to 1.7.0: an empty file, and the time it was made.
+            try Data().write(to: paths.pausedMarker)
+            let made: [FileAttributeKey: Any] = [.modificationDate: at("2026-12-02T01:00:00.000Z")]
+            try FileManager.default.setAttributes(made, ofItemAtPath: paths.pausedMarker.path)
+            try paths.setPaused(false, now: at("2026-12-02T02:00:00.000Z"))
+
+            #expect(!paths.isPaused)
+            let log = try String(contentsOf: paths.pausesLog, encoding: .utf8)
+            #expect(log == """
+                2026-12-01T01:00:00.000Z 2026-12-01T03:00:00.000Z
+                2026-12-02T01:00:00.000Z 2026-12-02T02:00:00.000Z
+
+                """)
+        }
+    }
+
     @Test("Hook honors disable, paused, .ccrec-ignore, garbage, and daemon notification")
     func hookHonorsDisablePausedOptOutAndDaemonNotify() throws {
         try withTempDir { dir in

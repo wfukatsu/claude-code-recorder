@@ -7,17 +7,23 @@ public enum EngineMode: String, CaseIterable, Identifiable, Sendable {
 
     public var id: String { rawValue }
 
-    public var title: String {
+    public func title(_ l: L10n) -> String {
         switch self {
-        case .lowMemory: return "省メモリモード（既定）"
-        case .alwaysResident: return "常駐モード"
+        case .lowMemory: return l.t("省メモリモード（既定）", "Low Memory (default)")
+        case .alwaysResident: return l.t("常駐モード", "Always Resident")
         }
     }
 
-    public var subtitle: String {
+    public func subtitle(_ l: L10n) -> String {
         switch self {
-        case .lowMemory: return "メインウィンドウを閉じて一定時間後にエンジンを自動休止します"
-        case .alwaysResident: return "エンジンを常に待機させ、フック取り込みを最速化します"
+        case .lowMemory:
+            return l.t(
+                "メインウィンドウを閉じて一定時間後にエンジンを自動休止します",
+                "Puts the engine to sleep some time after the main window is closed")
+        case .alwaysResident:
+            return l.t(
+                "エンジンを常に待機させ、フック取り込みを最速化します",
+                "Keeps the engine running, so that the hooks' requests are recorded soonest")
         }
     }
 }
@@ -26,36 +32,45 @@ public enum EngineState: Equatable, Sendable {
     case sleeping
     case starting
     case running(DaemonEndpoint)
-    case failed(String)
+    case failed(EngineSupervisorError)
 
     public var isRunning: Bool {
         if case .running = self { return true }
         return false
     }
 
-    public var label: String {
+    public func label(_ l: L10n) -> String {
         switch self {
-        case .sleeping: return "休止中 (省メモリ)"
-        case .starting: return "起動中…"
-        case .running(let ep): return "稼働中 (port \(ep.port))"
-        case .failed(let msg): return "エラー: \(msg)"
+        case .sleeping: return l.t("休止中 (省メモリ)", "Sleeping (low memory)")
+        case .starting: return l.t("起動中…", "Starting…")
+        case .running(let ep): return l.t("稼働中 (port \(ep.port))", "Running (port \(ep.port))")
+        case .failed(let error): return l.t("エラー: ", "Error: ") + error.text(l)
         }
     }
 }
 
-public enum EngineSupervisorError: Error, LocalizedError, Sendable {
+public enum EngineSupervisorError: Error, LocalizedError, Equatable, Sendable {
     case runtimeMissing
     case handshakeFailed(String)
     case terminatedEarly
+    case other(String)
 
-    public var errorDescription: String? {
+    public init(_ error: Error) {
+        self = error as? EngineSupervisorError ?? .other(error.localizedDescription)
+    }
+
+    public var errorDescription: String? { text(L10n(language: .en)) }
+
+    public func text(_ l: L10n) -> String {
         switch self {
         case .runtimeMissing:
-            return "Java 17 以降または ccrec-engine.jar が見つかりません。"
+            return l.t("Java 17 以降または ccrec-engine.jar が見つかりません。", "Java 17 or later, or ccrec-engine.jar, was not found.")
         case .handshakeFailed(let detail):
-            return "エンジンの起動ハンドシェイクに失敗しました: \(detail)"
+            return l.t("エンジンの起動ハンドシェイクに失敗しました: ", "The engine did not start: ") + detail
         case .terminatedEarly:
-            return "エンジンが起動直後に終了しました。"
+            return l.t("エンジンが起動直後に終了しました。", "The engine ended right after it started.")
+        case .other(let detail):
+            return detail
         }
     }
 }
@@ -138,12 +153,12 @@ public actor EngineSupervisor {
         try paths.ensureHome()
 
         guard let runtime = EngineLocator.resolve() else {
-            updateState(.failed(EngineSupervisorError.runtimeMissing.localizedDescription))
+            updateState(.failed(.runtimeMissing))
             throw EngineSupervisorError.runtimeMissing
         }
 
         let identity = IdentityResolver.resolve(paths: paths)
-        let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.7.0"
+        let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.8.0"
         let info: [String: Any] = [
             "version": appVersion,
             "hooksInstalled": HookInstaller.hooksInstalled(in: paths.userSettingsFile),
@@ -177,7 +192,7 @@ public actor EngineSupervisor {
             defer { setiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_PROCESS, policy) }
             try proc.run()
         } catch {
-            updateState(.failed(error.localizedDescription))
+            updateState(.failed(EngineSupervisorError(error)))
             throw error
         }
 
@@ -188,7 +203,7 @@ public actor EngineSupervisor {
         } catch {
             try? inPipe.fileHandleForWriting.close()
             if proc.isRunning { proc.terminate() }
-            updateState(.failed(error.localizedDescription))
+            updateState(.failed(EngineSupervisorError(error)))
             throw error
         }
 

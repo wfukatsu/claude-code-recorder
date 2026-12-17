@@ -3,6 +3,7 @@ import path from 'node:path';
 import { spawnIngest } from './engine.js';
 import { resolveIdentity } from './identity.js';
 import { ensureHome, homeDir } from './paths.js';
+import { isPaused } from './pause.js';
 
 const INGEST_ON = new Set(['Stop', 'SubagentStop', 'SessionEnd']);
 
@@ -75,7 +76,7 @@ function readStdin() {
 export async function runHook(input) {
   let home;
   try {
-    if (process.env.CCREC_DISABLE === '1') return 0;
+    if (process.env.CCREC_DISABLE === '1' || isPaused()) return 0;
     const event = JSON.parse(input ?? (await readStdin()));
     const sessionId = event.session_id;
     if (!sessionId || !/^[A-Za-z0-9_-]+$/.test(sessionId) || !event.transcript_path) return 0;

@@ -5,6 +5,7 @@ import { runHook } from './hook.js';
 import { resolveIdentity } from './identity.js';
 import { hooksInstalled, installHooks, uninstallHooks, userSettingsPath } from './install.js';
 import { ensureHome, homeDir } from './paths.js';
+import { isPaused, pause, resume } from './pause.js';
 import { databaseProblem } from './properties.js';
 import { queueStatus } from './queue.js';
 
@@ -60,6 +61,8 @@ Deleting
                                  … your sessions with no activity since then; --dry-run lists them
 
 Other
+  ccrec pause | resume           stop recording every session, and go on: what is said in between is
+                                 never recorded (the same switch as in the macOS app)
   ccrec version                  the installed version
   ccrec help                     this text
 
@@ -131,6 +134,7 @@ function doctor() {
     console.log(`\nRun "ccrec ingest" to record them now. Last lines of ${ingestLog}:`);
     console.log(tail(ingestLog, 8) || '  (empty)');
   }
+  if (isPaused()) console.log('note  recording is paused; "ccrec resume" goes on with it');
   const identity = resolveIdentity();
   console.log(`account  ${identity.account.account_id}  via ${identity.account.auth_method}`);
   return checks.every(([, ok]) => ok) ? 0 : 1;
@@ -168,6 +172,15 @@ export async function main(args) {
       console.log(`hooks removed from ${file}`);
       return 0;
     }
+    case 'pause':
+      ensureHome();
+      pause();
+      console.log('recording paused');
+      return 0;
+    case 'resume':
+      resume();
+      console.log('recording resumed');
+      return 0;
     case 'whoami':
       console.log(JSON.stringify(resolveIdentity(), null, 2));
       return 0;

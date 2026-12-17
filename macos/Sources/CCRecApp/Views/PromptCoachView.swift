@@ -137,7 +137,7 @@ struct PromptCoachView: View {
                             } else {
                                 Picker(l.t("セッション", "Session"), selection: $selectedSessionId) {
                                     ForEach(store.sessions.prefix(50)) { s in
-                                        Text("\(s.displayTitle) (\(Formatters.relativeDate(s.lastActivityDate)))")
+                                        Text("\(s.displayTitle) (\(Formatters.relativeDate(s.lastActivityDate, store.l)))")
                                             .tag(s.sessionId)
                                     }
                                 }

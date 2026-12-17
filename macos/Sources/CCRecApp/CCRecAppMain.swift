@@ -7,7 +7,7 @@ struct CCRecApp: App {
     @State private var store = AppStore()
 
     var body: some Scene {
-        WindowGroup("CCRec", id: "main") {
+        WindowGroup("CCRec", id: MainWindow.id) {
             MainWindowView(store: store)
                 .preferredColorScheme(store.appearance.colorScheme)
                 .frame(minWidth: 940, minHeight: 600)
@@ -15,6 +15,7 @@ struct CCRecApp: App {
                 .onDisappear { store.mainWindowDisappeared() }
         }
         .commands {
+            MainWindowCommands(store: store)
             CommandGroup(after: .newItem) {
                 Button(store.l.t("今すぐ取り込む", "Ingest Now")) {
                     Task { await store.ingestNow() }
@@ -74,6 +75,40 @@ struct CCRecApp: App {
         if store.hasAlert { return "exclamationmark.circle.fill" }
         if store.isPaused { return "record.circle" }
         return "record.circle.fill"
+    }
+}
+
+enum MainWindow {
+    static let id = "main"
+
+    /// Brings the main window to the front, or opens one where there is none.
+    @MainActor
+    static func show(_ openWindow: OpenWindowAction) {
+        NSApp.activate(ignoringOtherApps: true)
+        let open = NSApp.windows.first { window in
+            // SwiftUI names a scene's windows after the scene: "main-AppWindow-1".
+            window.identifier?.rawValue.hasPrefix("\(id)-") == true && (window.isVisible || window.isMiniaturized)
+        }
+        if let open {
+            open.deminiaturize(nil)
+            open.makeKeyAndOrderFront(nil)
+        } else {
+            openWindow(id: id)
+        }
+    }
+}
+
+private struct MainWindowCommands: Commands {
+    let store: AppStore
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some Commands {
+        CommandGroup(before: .windowList) {
+            Button(store.l.t("メインウィンドウを開く", "Open Main Window")) {
+                MainWindow.show(openWindow)
+            }
+            .keyboardShortcut("0", modifiers: .command)
+        }
     }
 }
 

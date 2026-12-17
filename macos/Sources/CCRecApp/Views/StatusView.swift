@@ -5,37 +5,38 @@ struct StatusView: View {
     @Bindable var store: AppStore
 
     var body: some View {
+        let l = store.l
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 HStack {
-                    Text("状態と診断")
+                    Text(l.t("状態と診断", "Status and Checks"))
                         .font(.title2)
                         .fontWeight(.semibold)
                     Spacer()
                     Button {
                         Task { await store.ingestNow() }
                     } label: {
-                        Label(store.isIngesting ? "取り込み中…" : "今すぐ取り込む", systemImage: "arrow.down.circle")
+                        Label(store.isIngesting ? l.t("取り込み中…", "Ingesting…") : l.t("今すぐ取り込む", "Ingest Now"), systemImage: "arrow.down.circle")
                     }
                     .disabled(store.isIngesting)
 
                     Button {
                         Task { await store.loadStatus() }
                     } label: {
-                        Label("更新", systemImage: "arrow.clockwise")
+                        Label(l.t("更新", "Refresh"), systemImage: "arrow.clockwise")
                     }
                 }
 
                 // Checks section
-                GroupBox("確認 (Doctor)") {
+                GroupBox(l.t("確認 (Doctor)", "Checks (Doctor)")) {
                     VStack(alignment: .leading, spacing: 10) {
                         checkRow(
-                            title: "Claude Code フック",
+                            title: l.t("Claude Code フック", "Claude Code hooks"),
                             ok: store.hooksInstalled,
-                            detail: store.hooksInstalled ? store.paths.userSettingsFile.path : "未導入"
+                            detail: store.hooksInstalled ? store.paths.userSettingsFile.path : l.t("未導入", "Not installed")
                         ) {
                             if !store.hooksInstalled {
-                                Button("フックを導入") { store.installHooks() }
+                                Button(l.t("フックを導入", "Install Hooks")) { store.installHooks() }
                                     .buttonStyle(.borderedProminent)
                             }
                         }
@@ -43,27 +44,27 @@ struct StatusView: View {
                         let stuck = store.queueSummary.waiting > 0
                             && (store.queueSummary.oldestWaiting.map { Date().timeIntervalSince($0) > SpoolQueue.stuckThresholdSeconds } ?? false)
                         checkRow(
-                            title: "キューのセッションが記録されている",
+                            title: l.t("キューのセッションが記録されている", "Queued sessions are recorded"),
                             ok: !stuck,
-                            detail: store.queueSummary.waiting == 0 ? "未記録なし" : "\(store.queueSummary.waiting) 件が待機中"
+                            detail: waitingDetail
                         ) {
                             if store.queueSummary.waiting > 0 {
-                                Button("今すぐ取り込む") {
+                                Button(l.t("今すぐ取り込む", "Ingest Now")) {
                                     Task { await store.ingestNow() }
                                 }
                             }
                         }
 
                         checkRow(
-                            title: "キューが読める",
+                            title: l.t("キューが読める", "Queue entries are readable"),
                             ok: store.queueSummary.unreadable == 0,
-                            detail: "読めないキュー \(store.queueSummary.unreadable) 件"
+                            detail: l.t("読めないキュー \(store.queueSummary.unreadable) 件", "\(store.queueSummary.unreadable) unreadable")
                         ) { EmptyView() }
 
                         checkRow(
-                            title: "エンジン状態",
+                            title: l.t("エンジン状態", "Engine"),
                             ok: !isEngineError,
-                            detail: "\(store.engineState.label) · モード: \(store.engineMode.title)"
+                            detail: engineDetail
                         ) { EmptyView() }
                     }
                     .padding(6)
@@ -71,20 +72,20 @@ struct StatusView: View {
 
                 // Environment section
                 if let status = store.statusResponse {
-                    GroupBox("環境") {
+                    GroupBox(l.t("環境", "Environment")) {
                         Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
                             envRow("Java", status.java ?? "–")
-                            envRow("データの場所", status.home ?? store.paths.home.path)
-                            envRow("保存先", status.database?.storage ?? "–")
-                            envRow("接続先", status.database?.contactPoints ?? "–")
-                            envRow("記録アカウント数", "\(status.accounts ?? 0)")
+                            envRow(l.t("データの場所", "Data folder"), status.home ?? store.paths.home.path)
+                            envRow(l.t("保存先", "Storage"), status.database?.storage ?? "–")
+                            envRow(l.t("接続先", "Connection"), status.database?.contactPoints ?? "–")
+                            envRow(l.t("記録アカウント数", "Recorded accounts"), "\(status.accounts ?? 0)")
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(6)
                     }
 
                     // Active hook queue
-                    GroupBox("フックが保持しているセッション") {
+                    GroupBox(l.t("フックが保持しているセッション", "Sessions the Hooks Hold")) {
                         if let entries = status.queue?.entries, !entries.isEmpty {
                             VStack(alignment: .leading, spacing: 6) {
                                 ForEach(entries) { entry in
@@ -95,7 +96,7 @@ struct StatusView: View {
                                         Text(entry.lastEvent ?? "–")
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
-                                        Text(entry.waiting ? "未記録" : "記録済み")
+                                        Text(entry.waiting ? l.t("未記録", "Waiting") : l.t("記録済み", "Recorded"))
                                             .font(.caption)
                                             .padding(.horizontal, 6)
                                             .padding(.vertical, 2)
@@ -106,7 +107,7 @@ struct StatusView: View {
                             }
                             .padding(6)
                         } else {
-                            Text("フックが保持しているセッションはありません。")
+                            Text(l.t("フックが保持しているセッションはありません。", "The hooks hold no session."))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .padding(6)
@@ -114,7 +115,7 @@ struct StatusView: View {
                     }
 
                     // Ingest log tail
-                    GroupBox("取り込みログ（末尾）") {
+                    GroupBox(l.t("取り込みログ（末尾）", "Ingest Log (end)")) {
                         if let lines = status.ingestLog, !lines.isEmpty {
                             ScrollView {
                                 Text(lines.joined(separator: "\n"))
@@ -125,7 +126,7 @@ struct StatusView: View {
                             .frame(maxHeight: 220)
                             .padding(6)
                         } else {
-                            Text("まだ取り込みログがありません。")
+                            Text(l.t("まだ取り込みログがありません。", "There is no ingest log yet."))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .padding(6)
@@ -139,6 +140,19 @@ struct StatusView: View {
         .task {
             await store.loadStatus()
         }
+    }
+
+    // Kept out of the view: long expressions in one take the compiler too long.
+    private var waitingDetail: String {
+        let waiting = store.queueSummary.waiting
+        if waiting == 0 { return store.l.t("未記録なし", "None waiting") }
+        return store.l.t("\(waiting) 件が待機中", "\(waiting) waiting")
+    }
+
+    private var engineDetail: String {
+        let l = store.l
+        let mode = store.engineMode.title(l)
+        return store.engineState.label(l) + l.t(" · モード: \(mode)", " · Mode: \(mode)")
     }
 
     private var isEngineError: Bool {

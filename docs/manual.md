@@ -37,7 +37,7 @@ Get the package (`.tgz`) from the GitHub release and install it with `npm instal
 
 ```bash
 gh release download --repo wfukatsu/claude-code-recorder --pattern '*.tgz'
-npm install -g ./claude-code-recorder-1.7.0.tgz
+npm install -g ./claude-code-recorder-1.8.0.tgz
 ccrec version
 ```
 
@@ -595,12 +595,15 @@ Look at what `--dry-run` lists first, then run it without. It covers your own ac
 
 | To | Do this |
 |---|---|
-| Record nothing for a while | Start Claude Code with the environment variable `CCREC_DISABLE=1` |
+| Record nothing for a while | Run `ccrec pause`, and `ccrec resume` to go on (or the button in the menu bar of the macOS app) |
+| Leave one run of Claude Code out | Start it with the environment variable `CCREC_DISABLE=1` |
 | Leave a project out | Put an empty file named `.ccrec-ignore` at the top of the project |
 | Leave thinking out | Set `"recordThinking": false` in `~/.ccrec/config.json` |
 | Leave some kinds of record out | List them under `"exclude"` in `~/.ccrec/config.json` |
 
 `.ccrec-ignore` applies wherever you work below the directory that holds it. A session it applied to once is not recorded to its end, even after it moves to another directory.
+
+`ccrec pause` applies to every session. What is said until `ccrec resume` is not recorded, also when the same session goes on after it or is imported later.
 
 An example of `exclude`, leaving out what other hooks print. Where many hooks are installed, that can be close to half of all records.
 
@@ -685,6 +688,7 @@ Run `ccrec doctor` first. For each line that says `FAIL`:
 
 - Check that `ccrec doctor` says `ok` for `hooks installed`.
 - Check that there is no `.ccrec-ignore` in the project or above it, and that `CCREC_DISABLE=1` is not set.
+- Check that recording is not paused. If it is, `ccrec doctor` says so; `ccrec resume` goes on with it.
 - `~/.ccrec/logs/ingest.log` has when ingests were started and what they did. `~/.ccrec/logs/hook.err` has the hooks' errors.
 
 **Recording stopped after Node.js was changed.**
@@ -718,6 +722,7 @@ A recording is running at that moment. Wait a few seconds and delete again.
 | `ccrec install-hooks [--project \| --settings <file>]` | Adds the recording hooks |
 | `ccrec uninstall-hooks [--project \| --settings <file>]` | Removes them |
 | `ccrec doctor` | Checks that everything is in place |
+| `ccrec pause`, `ccrec resume` | Pauses recording, and goes on with it |
 | `ccrec whoami` | Shows the account recordings are filed under |
 | `ccrec import <file\|dir>...` | Records transcripts |
 | `ccrec ingest` | Records what is left in the queue (normally automatic) |
@@ -750,6 +755,7 @@ A recording is running at that moment. Wait a few seconds and delete again.
 | `~/.ccrec/database.properties` | Where it records |
 | `~/.ccrec/config.json` | The recording settings (`recordThinking`, `redact`, `exclude`, `localMcpServers`) |
 | `~/.ccrec/spool/` | The requests the hooks leave, and their state |
+| `~/.ccrec/paused`, `~/.ccrec/pauses.log` | The pause that is on, and the times of those that ended. An import needs them to leave out what was said then |
 | `~/.ccrec/logs/ingest.log` | When ingests were started and what they did |
 | `~/.ccrec/logs/hook.err` | The hooks' errors |
 | `~/.ccrec/drivers/` | Where further JDBC drivers go |

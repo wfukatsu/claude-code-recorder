@@ -7,6 +7,8 @@ struct MenuBarView: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
 
+    private var l: L10n { store.l }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             // Header: recording status + pause toggle
@@ -17,7 +19,7 @@ struct MenuBarView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(statusHeadline)
                         .font(.headline)
-                    Text(store.engineState.label)
+                    Text(store.engineState.label(l))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -29,7 +31,7 @@ struct MenuBarView: View {
                         .frame(width: 24, height: 22)
                 }
                 .buttonStyle(.bordered)
-                .help(store.isPaused ? "記録を再開" : "記録を一時停止")
+                .help(store.isPaused ? l.t("記録を再開", "Resume recording") : l.t("記録を一時停止", "Pause recording"))
             }
 
             if store.hasAlert {
@@ -49,7 +51,7 @@ struct MenuBarView: View {
 
             // Today's summary (from lightweight summary-cache.json — zero JVM wake-up)
             HStack {
-                Text("今日")
+                Text(l.t("今日", "Today"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -62,12 +64,12 @@ struct MenuBarView: View {
                         Text("\(Formatters.tokens(today.outputTokens)) out")
                         Text("·")
                             .foregroundStyle(.secondary)
-                        Text("\(today.sessions)件")
+                        Text(sessionCount(today.sessions))
                     }
                     .font(.system(.caption, design: .monospaced))
                     .monospacedDigit()
                 } else {
-                    Text("記録なし")
+                    Text(l.t("記録なし", "Nothing recorded"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -76,7 +78,7 @@ struct MenuBarView: View {
             Divider()
 
             // Recent sessions
-            Text("最近のセッション")
+            Text(l.t("最近のセッション", "Recent Sessions"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -108,7 +110,7 @@ struct MenuBarView: View {
                                     .lineLimit(1)
                                 }
                                 Spacer()
-                                Text(Formatters.relativeDate(item.lastActivityDate))
+                                Text(Formatters.relativeDate(item.lastActivityDate, store.l))
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                                     .monospacedDigit()
@@ -121,7 +123,7 @@ struct MenuBarView: View {
                     }
                 }
             } else {
-                Text("まだセッションがありません")
+                Text(l.t("まだセッションがありません", "No sessions yet"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 4)
@@ -134,12 +136,12 @@ struct MenuBarView: View {
                 Button {
                     Task { await store.ingestNow() }
                 } label: {
-                    Label(store.isIngesting ? "取り込み中…" : "今すぐ取り込む", systemImage: "arrow.clockwise")
+                    Label(store.isIngesting ? l.t("取り込み中…", "Ingesting…") : l.t("今すぐ取り込む", "Ingest Now"), systemImage: "arrow.clockwise")
                 }
                 .disabled(store.isIngesting)
                 .buttonStyle(.plain)
                 Spacer()
-                Text("待機中: \(store.queueSummary.waiting)件")
+                Text(l.t("待機中: \(store.queueSummary.waiting)件", "Waiting: \(store.queueSummary.waiting)"))
                     .font(.caption2)
                     .foregroundStyle(store.queueSummary.waiting > 0 ? CCRecTheme.accent : .secondary)
                     .monospacedDigit()
@@ -149,24 +151,26 @@ struct MenuBarView: View {
                 openMainWindow()
             } label: {
                 HStack {
-                    Label("メインウィンドウを開く", systemImage: "macwindow")
+                    Label(l.t("メインウィンドウを開く", "Open Main Window"), systemImage: "macwindow")
                     Spacer()
                     Text("⌘0").font(.caption2).foregroundStyle(.secondary)
                 }
             }
             .buttonStyle(.plain)
+            .keyboardShortcut("0", modifiers: .command)
 
             Button {
                 NSApp.activate(ignoringOtherApps: true)
                 openSettings()
             } label: {
                 HStack {
-                    Label("設定…", systemImage: "gearshape")
+                    Label(l.t("設定…", "Settings…"), systemImage: "gearshape")
                     Spacer()
                     Text("⌘,").font(.caption2).foregroundStyle(.secondary)
                 }
             }
             .buttonStyle(.plain)
+            .keyboardShortcut(",", modifiers: .command)
 
             Divider()
 
@@ -177,12 +181,13 @@ struct MenuBarView: View {
                 }
             } label: {
                 HStack {
-                    Text("CCRec を終了")
+                    Text(l.t("CCRec を終了", "Quit CCRec"))
                     Spacer()
                     Text("⌘Q").font(.caption2).foregroundStyle(.secondary)
                 }
             }
             .buttonStyle(.plain)
+            .keyboardShortcut("q", modifiers: .command)
         }
         .padding(12)
         .frame(width: 320)
@@ -191,9 +196,12 @@ struct MenuBarView: View {
         }
     }
 
+    private func sessionCount(_ count: Int) -> String {
+        l.t("\(count)件", count == 1 ? "1 session" : "\(count) sessions")
+    }
+
     private func openMainWindow() {
-        NSApp.activate(ignoringOtherApps: true)
-        openWindow(id: "main")
+        MainWindow.show(openWindow)
     }
 
     private var statusDotColor: Color {
@@ -204,16 +212,23 @@ struct MenuBarView: View {
     }
 
     private var statusHeadline: String {
-        if store.isPaused { return "一時停止中" }
-        if !store.hooksInstalled { return "フック未設定" }
-        if store.isIngesting { return "取り込み中…" }
-        return "記録中 (フック有効)"
+        if store.isPaused { return l.t("一時停止中", "Paused") }
+        if !store.hooksInstalled { return l.t("フック未設定", "Hooks Not Installed") }
+        if store.isIngesting { return l.t("取り込み中…", "Ingesting…") }
+        return l.t("記録中 (フック有効)", "Recording (hooks on)")
     }
 
     private var alertText: String {
-        if !store.hooksInstalled { return "Claude Code のフックが未設定です。状態画面から導入できます。" }
-        if store.queueSummary.unreadable > 0 { return "読めないキューが \(store.queueSummary.unreadable) 件あります。" }
-        if case .failed(let msg) = store.engineState { return msg }
-        return "未記録のセッションが 10 分以上滞留しています。"
+        if !store.hooksInstalled {
+            return l.t(
+                "Claude Code のフックが未設定です。状態画面から導入できます。",
+                "The Claude Code hooks are not installed. You can install them on the Status screen.")
+        }
+        let unreadable = store.queueSummary.unreadable
+        if unreadable > 0 {
+            return l.t("読めないキューが \(unreadable) 件あります。", "Queue entries that cannot be read: \(unreadable)")
+        }
+        if case .failed(let error) = store.engineState { return error.text(l) }
+        return l.t("未記録のセッションが 10 分以上滞留しています。", "Sessions have been waiting to be recorded for over 10 minutes.")
     }
 }

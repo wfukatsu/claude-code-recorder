@@ -39,6 +39,7 @@ public struct CCRecPaths: Sendable {
     public var configFile: URL { home.appendingPathComponent("config.json", isDirectory: false) }
     public var sqliteFile: URL { home.appendingPathComponent("ccrec.sqlite3", isDirectory: false) }
     public var pausedMarker: URL { home.appendingPathComponent("paused", isDirectory: false) }
+    public var pausesLog: URL { home.appendingPathComponent("pauses.log", isDirectory: false) }
     public var daemonFile: URL { runDir.appendingPathComponent("daemon.json", isDirectory: false) }
     public var summaryCacheFile: URL { runDir.appendingPathComponent("summary-cache.json", isDirectory: false) }
     public var ingestLogFile: URL { logsDir.appendingPathComponent("ingest.log", isDirectory: false) }
@@ -82,14 +83,33 @@ public struct CCRecPaths: Sendable {
         FileManager.default.fileExists(atPath: pausedMarker.path)
     }
 
-    public func setPaused(_ paused: Bool) throws {
-        let fm = FileManager.default
+    /// Pauses recording or goes on with it. The npm command line writes the same two files, and the
+    /// engine reads them (`Pauses.java`): `paused` is there while recording is paused and holds the
+    /// time it began; `pauses.log` has a line for each pause that ended. Reading a transcript, the
+    /// engine leaves out what was written during one.
+    public func setPaused(_ paused: Bool, now: Date = Date()) throws {
+        guard paused != isPaused else { return }
         if paused {
             try ensureHome()
-            try Self.writeOwnerOnlyAtomic(Data(), to: pausedMarker)
-        } else if fm.fileExists(atPath: pausedMarker.path) {
-            try fm.removeItem(at: pausedMarker)
+            try Self.writeOwnerOnlyAtomic(Data("\(SpoolQueue.formatISO8601(now))\n".utf8), to: pausedMarker)
+            return
         }
+        let fm = FileManager.default
+        let written = try String(contentsOf: pausedMarker, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        // Up to 1.7.0, the file was empty.
+        let modified = try fm.attributesOfItem(atPath: pausedMarker.path)[.modificationDate] as? Date
+        let began = SpoolQueue.parseISO8601(written) ?? modified ?? now
+        if !fm.fileExists(atPath: pausesLog.path) {
+            try Self.writeOwnerOnlyAtomic(Data(), to: pausesLog)
+        }
+        // The line before the file goes, so that the pause is in one of the two at any time.
+        let log = try FileHandle(forWritingTo: pausesLog)
+        defer { try? log.close() }
+        try log.seekToEnd()
+        let line = "\(SpoolQueue.formatISO8601(began)) \(SpoolQueue.formatISO8601(now))\n"
+        try log.write(contentsOf: Data(line.utf8))
+        try fm.removeItem(at: pausedMarker)
     }
 
     /// Writes `data` atomically with `0600` permissions using a sibling temporary file.

@@ -7,6 +7,7 @@ import { runHook, writtenSince } from '../src/hook.js';
 import { resolveIdentity } from '../src/identity.js';
 import { HOOK_EVENTS, hooksInstalled, installHooks, uninstallHooks } from '../src/install.js';
 import { ensureHome } from '../src/paths.js';
+import { isPaused, pause, resume } from '../src/pause.js';
 import { databaseProblem, escapeValue, parseProperties, sqliteUrl } from '../src/properties.js';
 import { queueStatus } from '../src/queue.js';
 
@@ -112,6 +113,43 @@ test('the hook records nothing when disabled, opted out, or handed garbage', asy
   await withEnv({ ...noAdmin, CCREC_HOME: home, CCREC_NO_INGEST: '1', CCREC_DISABLE: '1' }, async () => {
     assert.equal(await runHook(JSON.stringify({ ...event, session_id: 'sess-3' })), 0);
     assert.deepEqual(fs.readdirSync(spool), ['sess-2.ignored']);
+  });
+});
+
+test('the hook records nothing while recording is paused, and each pause is written down', async () => {
+  const home = scratch();
+  const spool = path.join(home, 'spool');
+  const marker = path.join(home, 'paused');
+  const event = JSON.stringify({ session_id: 'sess-p', transcript_path: '/tmp/x.jsonl', hook_event_name: 'Stop' });
+
+  await withEnv({ ...noAdmin, CCREC_HOME: home, CCREC_NO_INGEST: '1' }, async () => {
+    resume();
+    pause();
+    const began = fs.readFileSync(marker, 'utf8').trim();
+    assert.equal(new Date(began).toISOString(), began);
+    await runHook(event);
+    assert.equal(fs.existsSync(spool), false);
+
+    // Asked for again, it began when it began.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    pause();
+    assert.equal(fs.readFileSync(marker, 'utf8').trim(), began);
+    resume();
+    assert.equal(isPaused(), false);
+
+    // As the app left it up to 1.7.0: an empty file, and the time it was made.
+    fs.writeFileSync(marker, '');
+    fs.utimesSync(marker, new Date('2026-12-02T01:00:00Z'), new Date('2026-12-02T01:00:00Z'));
+    await runHook(event);
+    assert.equal(fs.existsSync(spool), false);
+    resume();
+
+    const times = fs.readFileSync(path.join(home, 'pauses.log'), 'utf8').trimEnd().split('\n').map((l) => l.split(' '));
+    assert.deepEqual(times.map(([from]) => from), [began, '2026-12-02T01:00:00.000Z']);
+    assert.ok(times.every(([from, until]) => from < until));
+
+    await runHook(event);
+    assert.deepEqual(fs.readdirSync(spool), ['sess-p.json']);
   });
 });
 
