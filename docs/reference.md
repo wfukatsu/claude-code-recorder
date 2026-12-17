@@ -176,7 +176,7 @@ The API is as follows. Every request needs the token.
 
 ## Extensions of Claude Code
 
-The macOS app's "Extensions" screen compares what is installed with what was recorded. It reads Claude Code's files and settings at each request, and keeps them in memory. The engine writes nothing; what you change, the app changes after you agree ([manual](manual.md#making-managing-and-sharing-extensions-macos-app)).
+The macOS app's "Extensions" screen compares what is installed with what was recorded. It reads Claude Code's files and settings at each request, and keeps them in memory. The engine writes nothing; what you change, the app changes after you agree ([Using the macOS app](app-guide.md#extensions)).
 
 ### What is listed
 
@@ -260,7 +260,7 @@ Dependency versions (checked against each registry on 2026-10-07): ScalarDB 3.19
 
 ### Documents
 
-The documents are in English, with a Japanese version beside each: `README.md` and `README.ja.md`, `docs/manual.md` and `docs/manual.ja.md`, `docs/reference.md` and `docs/reference.ja.md`. Each has a link to the other at its top. Screenshots are under `docs/images/en/` and `docs/images/ja/`.
+The documents are in English, with a Japanese version beside each: `README.md` and `README.ja.md`, `docs/manual.md` and `docs/manual.ja.md`, `docs/app-guide.md` and `docs/app-guide.ja.md`, `docs/reference.md` and `docs/reference.ja.md`. Each has a link to the other at its top. Screenshots are under `docs/images/en/` and `docs/images/ja/`: `ui-*` for the browser, `app-*` for the macOS app. Take them with made-up data, never with real recordings.
 
 The icon is drawn in `engine/src/main/resources/ui/icon.svg` — a prompt and a record light — and `docs/images/icon.svg` is a copy of it for the README. The PNG and ICO files beside it are rendered from the SVG; after changing it, render them again:
 

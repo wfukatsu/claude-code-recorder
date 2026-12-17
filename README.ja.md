@@ -9,17 +9,24 @@ Claude Code でのやりとりを、アカウント単位でデータベース�
 - **記録するもの**: プロンプト、応答、thinking、ツールの入出力、システムプロンプト、注入されたコンテキスト、トークン使用量とモデル、所要時間、Claude Code が書き残した金額など。サブエージェントや MCP のツール呼び出しも含みます。
 - **記録のしかた**: Claude Code のフックが応答のたびに差分を記録します。Claude Code を待たせず、何度取り込んでも重複しません。
 - **保存先**: [ScalarDB](https://scalardb.scalar-labs.com/) 経由で、最初は端末内の SQLite です。設定ファイルの差し替えで PostgreSQL などに切り替えられます。
-- **見かた**: `ccrec ui` でブラウザに一覧、やりとり、使用量のグラフを表示します。日本語と英語を切り替えられます。
+- **見かた**: `ccrec ui` でブラウザに一覧、やりとり、使用量のグラフを表示します。日本語と英語を切り替えられます。[macOS アプリ](docs/app-guide.ja.md)もあります。
 - **持ち出し**: セッションのやりとりを Markdown ファイルに書き出せます。ブラウザからでも、`ccrec export` でもできます。
 - **振り返り**: 付属のスキル `prompt-coach` を使うと、Claude が記録を読み、プロンプトの出し方の改善点を示します。スキル `setup-optimizer` は、Claude Code の設定に足りないものを見つけて下書きを作ります。
 
-![セッション詳細](docs/images/ja/ui-session.jpg)
+ブラウザの画面です。
+
+![ブラウザのセッション詳細](docs/images/ja/ui-session.jpg)
+
+macOS アプリの画面です。
+
+![macOS アプリのセッション画面](docs/images/ja/app-sessions.jpg)
 
 ## ドキュメント
 
 | 文書 | 内容 |
 |---|---|
 | [操作マニュアル](docs/manual.ja.md) | インストール、日々の使い方、ブラウザの画面、削除、困ったときの対処 |
+| [macOS アプリの使い方](docs/app-guide.ja.md) | アプリのインストールと最初の設定、各画面の使い方（画像付き） |
 | [リファレンス](docs/reference.ja.md) | 記録する内容とテーブル、設定の詳細、保存先の切り替え、開発とリリース |
 
 ## 必要なもの
@@ -44,7 +51,7 @@ npm install -g github:wfukatsu/claude-code-recorder
 
 npm のレジストリには公開していません。
 
-同じリリースページに macOS アプリもあります。Apple の公証を受けていないため、初回は macOS に止められます。開き方は[操作マニュアル](docs/manual.ja.md#macos-アプリを使う)にあります。
+同じリリースページに macOS アプリもあります。Java を含んでいるので、アプリだけでも記録を始められます。Apple の公証を受けていないため、初回は macOS に止められます。開き方は[macOS アプリの使い方](docs/app-guide.ja.md#初めて開くとき)にあります。
 
 ## はじめかた
 
@@ -130,7 +137,7 @@ ln -s "$(npm root -g)/claude-code-recorder/skills/prompt-coach" ~/.claude/skills
 /ccrec:setup-optimizer project last hooks  # このプロジェクトを、前回以降で、フックだけ
 ```
 
-レポートは、本人だけが読める `~/.ccrec/setup-optimizer/` に置きます。`ccrec optimize` を使うと、モデルを使わずに分析の結果だけを出力できます。macOS アプリにも専用の画面があります。詳しくは[操作マニュアル](docs/manual.ja.md#claude-code-の設定を改善する)にあります。
+レポートは、本人だけが読める `~/.ccrec/setup-optimizer/` に置きます。`ccrec optimize` を使うと、モデルを使わずに分析の結果だけを出力できます。macOS アプリにも[専用の画面](docs/app-guide.ja.md#設定を最適化する)があります。詳しくは[操作マニュアル](docs/manual.ja.md#claude-code-の設定を改善する)にあります。
 
 ## 記録しない範囲を決める
 
