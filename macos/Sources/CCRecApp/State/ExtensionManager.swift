@@ -224,7 +224,10 @@ final class ExtensionManager {
         ) { [self] in
             _ = try await run(command)
             await refresh()
-            return (on ? l.t("\(plugin.name) を有効にしました。", "\(plugin.name) is enabled. ") : l.t("\(plugin.name) を無効にしました。", "\(plugin.name) is disabled. ")) + afterwards
+            let done: String = on
+                ? l.t("\(plugin.name) を有効にしました。", "\(plugin.name) is enabled. ")
+                : l.t("\(plugin.name) を無効にしました。", "\(plugin.name) is disabled. ")
+            return done + afterwards
         }
     }
 
@@ -253,9 +256,11 @@ final class ExtensionManager {
                 } catch { failed.append("\(plugin.name): \(error.localizedDescription)") }
             }
             await refresh()
-            let done = updated.isEmpty
-                ? l.t("新しい版はありませんでした。", "Nothing newer was found. ")
-                : l.t("更新しました: ", "Updated: ") + updated.joined(separator: ", ") + l.t("。", ". ") + afterwards
+            var done = l.t("新しい版はありませんでした。", "Nothing newer was found. ")
+            if !updated.isEmpty {
+                let names = updated.joined(separator: ", ")
+                done = l.t("更新しました: \(names)。", "Updated: \(names). ") + afterwards
+            }
             guard failed.isEmpty else {
                 throw PluginError.failed(done + "\n" + l.t("失敗: ", "Failed: ") + failed.joined(separator: "\n"))
             }
@@ -285,22 +290,31 @@ final class ExtensionManager {
         let preview = PluginPreview(plugin, in: marketplaces.first { $0.name == plugin.marketplaceName })
         var warnings = [l.t("プラグインは、あなたの権限でプログラムを実行できます。信頼できる配布元のものだけを入れてください。",
                             "A plugin can run programs with your rights. Install only what you trust.")]
-        if let preview, preview.hasHooks || preview.hasServers {
-            warnings.append(l.t("自動で動くもの（\([preview.hasHooks ? "Hooks" : nil, preview.hasServers ? l.t("サーバー", "servers") : nil].compactMap { $0 }.joined(separator: "・"))）を含みます。",
-                                "It has parts that start by themselves (\([preview.hasHooks ? "hooks" : nil, preview.hasServers ? "servers" : nil].compactMap { $0 }.joined(separator: ", ")))."))
+        var parts: [String] = []
+        if preview?.hasHooks == true { parts.append("Hooks") }
+        if preview?.hasServers == true { parts.append(l.t("サーバー", "servers")) }
+        if !parts.isEmpty {
+            let names = parts.joined(separator: ", ")
+            warnings.append(l.t("自動で動くもの（\(names)）を含みます。", "It has parts that start by themselves (\(names))."))
         }
+        var facts: [(name: String, value: String)] = [
+            (l.t("プラグイン", "Plugin"), plugin.pluginId), (l.t("入手元", "From"), plugin.source ?? "–"), (l.t("適用範囲", "Scope"), scopeName(scope.rawValue)),
+        ]
+        if scope != .user { facts.append((l.t("プロジェクト", "Project"), project ?? "–")) }
         pending = Pending(
             title: l.t("プラグインをインストールしますか？", "Install this plugin?"),
-            facts: [(l.t("プラグイン", "Plugin"), plugin.pluginId), (l.t("入手元", "From"), plugin.source ?? "–"), (l.t("適用範囲", "Scope"), scopeName(scope.rawValue))]
-                + (scope == .user ? [] : [(l.t("プロジェクト", "Project"), project ?? "–")]),
+            facts: facts,
             code: [command.display], warnings: warnings, button: l.t("インストール", "Install")
         ) { [self] in
             let outcome = try await run(command)
             available = nil
             await refresh()
             Task { await loadAvailable() }
-            return l.t("\(plugin.name) をインストールしました。", "\(plugin.name) is installed. ")
-                + ((outcome.unsetOptionCount ?? 0) > 0 ? l.t("「インストール済み」の「設定…」で、必要な値を入力してください。", "Set its options with “Options…” under “Installed”. ") : "") + afterwards
+            var done = l.t("\(plugin.name) をインストールしました。", "\(plugin.name) is installed. ")
+            if outcome.unsetOptionCount ?? 0 > 0 {
+                done += l.t("「インストール済み」の「設定…」で、必要な値を入力してください。", "Set its options with “Options…” under “Installed”. ")
+            }
+            return done + afterwards
         }
     }
 
@@ -377,9 +391,10 @@ final class ExtensionManager {
 
     private func ask(_ title: String, facts: [(name: String, value: String)], _ changes: [SettingsChange], warnings: [String], button: String, done: String) {
         let none = l.t("（なし）", "(none)")
-        let code = changes.map { change in
-            change.file.path + "\n  " + change.key + ": "
-                + (change.listChanges?.joined(separator: ", ") ?? "\(change.before ?? none) → \(change.after ?? none)")
+        let code = changes.map { change -> String in
+            let values = "\(change.before ?? none) → \(change.after ?? none)"
+            let difference: String = change.listChanges?.joined(separator: ", ") ?? values
+            return "\(change.file.path)\n  \(change.key): \(difference)"
         }
         pending = Pending(
             title: title, facts: facts, code: code,
@@ -412,10 +427,15 @@ final class ExtensionManager {
     }
 
     func askToDelete(_ item: ExtensionItem) {
+        var warnings: [String] = []
+        if OwnExtensions.linkTarget(of: item, paths: paths) != nil {
+            warnings.append(l.t("リンクだけを移します。リンク先のファイルは残ります。", "Only the link goes. The files it leads to stay."))
+        } else if item.kind == .skill {
+            warnings.append(l.t("付属ファイルも含め、フォルダごと移します。", "The whole folder goes, with the files beside it."))
+        }
         pending = Pending(
             title: l.t("ゴミ箱に移しますか？", "Move this to the Trash?"), facts: facts(item),
-            warnings: (OwnExtensions.linkTarget(of: item, paths: paths) == nil ? [] : [l.t("リンクだけを移します。リンク先のファイルは残ります。", "Only the link goes. The files it leads to stay.")])
-                + (item.kind == .skill ? [l.t("付属ファイルも含め、フォルダごと移します。", "The whole folder goes, with the files beside it.")] : []),
+            warnings: warnings,
             button: l.t("ゴミ箱に移す", "Move to Trash"), isDestructive: true
         ) { [self] in
             try OwnExtensions.trash(item, paths: paths)
@@ -426,7 +446,9 @@ final class ExtensionManager {
     }
 
     func askToCopy(_ item: ExtensionItem, to place: ExtensionPlace, moving: Bool) {
-        let name = item.path.map { URL(fileURLWithPath: $0) }.map { item.kind == .skill ? $0.deletingLastPathComponent().lastPathComponent : $0.deletingPathExtension().lastPathComponent } ?? item.name
+        let file = URL(fileURLWithPath: item.path ?? item.name)
+        let name: String = item.kind == .skill
+            ? file.deletingLastPathComponent().lastPathComponent : file.deletingPathExtension().lastPathComponent
         pending = Pending(
             title: moving ? l.t("移動しますか？", "Move this?") : l.t("コピーしますか？", "Copy this?"),
             facts: facts(item) + [(l.t("行き先", "To"), OwnExtensions.location(item.kind, name, in: place, paths: paths).path)],
@@ -476,8 +498,10 @@ final class ExtensionManager {
     private func show(_ made: URL) async {
         await store.loadExtensions(reload: true)
         let path = made.resolvingSymlinksInPath().path
+        let places = [path, "\(path)/SKILL.md"]
         guard let item = store.extensionList?.items.first(where: { item in
-            item.path.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }.map { $0 == path || $0 == path + "/SKILL.md" } == true
+            guard let file = item.path else { return false }
+            return places.contains(URL(fileURLWithPath: file).resolvingSymlinksInPath().path)
         }) else { return }
         store.extensionQuery.clear()
         store.extensionTab = .all

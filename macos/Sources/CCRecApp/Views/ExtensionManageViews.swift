@@ -219,8 +219,12 @@ private struct PluginsSheet: View {
         .task(id: tab) { if tab == .add { await manager.loadAvailable() } }
     }
 
+    private func manageableFirst(_ a: InstalledPlugin, _ b: InstalledPlugin) -> Bool {
+        a.isManageable == b.isManageable ? a.pluginId < b.pluginId : a.isManageable
+    }
+
     private func installed(_ l: L10n) -> some View {
-        List(manager.plugins.sorted { ($0.isManageable ? 0 : 1, $0.pluginId) < ($1.isManageable ? 0 : 1, $1.pluginId) }) { plugin in
+        List(manager.plugins.sorted(by: manageableFirst)) { plugin in
             PluginInstallRow(l: l, manager: manager, plugin: plugin, showsName: true)
         }
         .overlay {
@@ -609,8 +613,9 @@ private struct MakeSheet: View {
             .font(.caption).foregroundStyle(.secondary)
             HStack {
                 Button(l.t("これを依頼する", "Ask for This")) {
-                    request = ([reason(one, l) + l.t("。これを拡張機能にしてください。例:", ". Make an extension for it. For example:")]
-                        + (one.quotes.isEmpty ? [one.title] : one.quotes.prefix(3).map { "- \($0)" })).joined(separator: "\n")
+                    let examples: [String] = one.quotes.isEmpty ? [one.title] : one.quotes.prefix(3).map { "- \($0)" }
+                    let wish = reason(one, l) + l.t("。これを拡張機能にしてください。例:", ". Make an extension for it. For example:")
+                    request = wish + "\n" + examples.joined(separator: "\n")
                     kind = one.draft.kind
                     place = one.project.map { .project($0) } ?? .personal
                 }
