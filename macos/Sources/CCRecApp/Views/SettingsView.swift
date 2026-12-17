@@ -321,11 +321,11 @@ private struct GeneralSettingsTab: View {
             Section(l.t("エンジン稼働モード", "Engine Lifecycle")) {
                 Picker(l.t("モード", "Mode"), selection: $store.engineMode) {
                     ForEach(EngineMode.allCases) { mode in
-                        Text(mode.title).tag(mode)
+                        Text(mode.title(l)).tag(mode)
                     }
                 }
                 .pickerStyle(.radioGroup)
-                Text(store.engineMode.subtitle)
+                Text(store.engineMode.subtitle(l))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 if store.engineMode == .lowMemory {

@@ -150,7 +150,7 @@ struct SetupOptimizerView: View {
                 } else if targetKind == .session {
                     Picker(l.t("セッション", "Session"), selection: $sessionId) {
                         ForEach(store.sessions.prefix(50)) { session in
-                            Text("\(session.displayTitle) (\(Formatters.relativeDate(session.lastActivityDate)))").tag(session.sessionId)
+                            Text("\(session.displayTitle) (\(Formatters.relativeDate(session.lastActivityDate, store.l)))").tag(session.sessionId)
                         }
                     }
                     .labelsHidden()

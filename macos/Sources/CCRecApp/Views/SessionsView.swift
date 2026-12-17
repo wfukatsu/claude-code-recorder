@@ -152,7 +152,7 @@ private struct SessionListPane: View {
                             }
                             .buttonStyle(.plain)
                         }
-                        SessionRowView(session: session)
+                        SessionRowView(session: session, l: l)
                     }
                     .tag(session.sessionId)
                     .contextMenu {
@@ -199,6 +199,7 @@ private struct SessionListPane: View {
 
 private struct SessionRowView: View {
     let session: SessionItem
+    let l: L10n
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -208,7 +209,7 @@ private struct SessionRowView: View {
                     .fontWeight(.medium)
                     .lineLimit(1)
                 Spacer()
-                Text(Formatters.relativeDate(session.lastActivityDate))
+                Text(Formatters.relativeDate(session.lastActivityDate, l))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()

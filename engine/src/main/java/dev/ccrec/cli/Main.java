@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import dev.ccrec.extensions.ExtensionReport;
 import dev.ccrec.ingest.Ingester;
+import dev.ccrec.ingest.Pauses;
 import dev.ccrec.model.Account;
 import dev.ccrec.model.MessageRecord;
 import dev.ccrec.model.SessionRecord;
@@ -455,7 +456,8 @@ public final class Main {
         Syncer.NONE,
         settings.path("recordThinking").asBoolean(true),
         hostId,
-        excluded);
+        excluded,
+        new Pauses(home));
   }
 
   // ---- read commands --------------------------------------------------------------------------

@@ -1,3 +1,4 @@
+import CCRecCore
 import AppKit
 import SwiftUI
 
@@ -89,8 +90,9 @@ enum Formatters {
         ByteCountFormatter.string(fromByteCount: value, countStyle: .file)
     }
 
-    static func relativeDate(_ date: Date) -> String {
+    static func relativeDate(_ date: Date, _ l: L10n) -> String {
         let formatter = RelativeDateTimeFormatter()
+        formatter.locale = Locale(identifier: l.isJa ? "ja_JP" : "en_US")
         formatter.unitsStyle = .abbreviated
         return formatter.localizedString(for: date, relativeTo: Date())
     }

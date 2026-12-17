@@ -143,7 +143,8 @@ ln -s "$(npm root -g)/claude-code-recorder/skills/prompt-coach" ~/.claude/skills
 
 | やりたいこと | 方法 |
 |---|---|
-| 一時的に何も記録しない | 環境変数 `CCREC_DISABLE=1` |
+| 一時的に何も記録しない | `ccrec pause`、再開は `ccrec resume`（macOS アプリではメニューバーのボタン） |
+| 1 回の Claude Code の起動だけ記録しない | 環境変数 `CCREC_DISABLE=1` |
 | あるプロジェクトを記録しない | プロジェクトの直下に `.ccrec-ignore` を置く |
 | thinking や特定の種類を記録しない | `~/.ccrec/config.json` の `recordThinking`、`exclude` |
 

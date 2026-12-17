@@ -262,7 +262,7 @@ Retains every command from `bin/ccrec.js` (`init`, `install-hooks`, `uninstall-h
 
 ### 6.2 Pause Marker
 
-In addition to `CCREC_DISABLE=1`, if `~/.ccrec/paused` exists, `ccrec hook` exits `0` immediately. This enables instant global pause/resume from the menu bar across all active Claude Code sessions.
+In addition to `CCREC_DISABLE=1`, if `~/.ccrec/paused` exists, `ccrec hook` exits `0` immediately. This enables instant global pause/resume from the menu bar across all active Claude Code sessions. The file holds the time the pause began; resuming appends the interval to `~/.ccrec/pauses.log`, and the engine leaves out transcript lines written during one, so a session that goes on after the pause does not bring it in. The hook of the npm `ccrec` honours the same file.
 
 ---
 
@@ -378,6 +378,7 @@ In addition to `CCREC_DISABLE=1`, if `~/.ccrec/paused` exists, `ccrec hook` exit
 
 | Shortcut | Action |
 |---|---|
+| `⌘0` | Open the main window, or bring it to the front |
 | `⌘K` | Focus session search |
 | `⌘F` | Find within open session |
 | `⌘1` – `⌘8` | Switch sidebar section (Sessions / Usage / Network / Coach / Database Purge / Status / Extensions / Setup Optimizer) |

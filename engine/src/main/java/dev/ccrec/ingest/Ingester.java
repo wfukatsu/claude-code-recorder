@@ -49,18 +49,20 @@ public final class Ingester {
   private final boolean recordThinking;
   private final Set<String> excluded;
   private final String hostId;
+  private final Pauses pauses;
   private final TranscriptParser parser = new TranscriptParser();
 
   public record Summary(String sessionId, int files, int lines, int messages) {}
 
   public Ingester(
       RecordStore store, Redactor redactor, Syncer syncer, boolean recordThinking, String hostId) {
-    this(store, redactor, syncer, recordThinking, hostId, Set.of());
+    this(store, redactor, syncer, recordThinking, hostId, Set.of(), Pauses.NONE);
   }
 
   /**
    * @param excluded what is not to be recorded: a kind ({@code thinking}), or a kind and subtype
    *     ({@code context/hook_success})
+   * @param pauses when recording was paused: what was said then is read past
    */
   public Ingester(
       RecordStore store,
@@ -68,13 +70,15 @@ public final class Ingester {
       Syncer syncer,
       boolean recordThinking,
       String hostId,
-      Set<String> excluded) {
+      Set<String> excluded,
+      Pauses pauses) {
     this.store = store;
     this.redactor = redactor;
     this.syncer = syncer;
     this.recordThinking = recordThinking;
     this.hostId = Account.keySafe(hostId);
     this.excluded = Set.copyOf(excluded);
+    this.pauses = pauses;
   }
 
   /**
@@ -128,17 +132,20 @@ public final class Ingester {
     Long lastTs;
     String entrypoint;
     TranscriptParser.Cost cost;
+    /** Whether a line was kept: a session that was all said during a pause leaves no row. */
+    boolean observed;
 
     SessionMeta(Long startedAt) {
       this.startedAt = startedAt;
     }
 
     /**
-     * The session row as known so far, or null while the transcript has no timestamp to key it by.
+     * The session row as known so far, or null while there is nothing to record of the session, or no
+     * timestamp in the transcript to key it by.
      * Fields no line has mentioned in this run are null, which leaves the stored value in place.
      */
     SessionRecord record(String sessionId, Account account) {
-      if (startedAt == null) {
+      if (startedAt == null || !observed) {
         return null;
       }
       return new SessionRecord(
@@ -162,6 +169,7 @@ public final class Ingester {
     }
 
     void observe(TranscriptParser.Line line) {
+      observed = true;
       cwd = line.cwd() != null ? line.cwd() : cwd;
       gitBranch = line.gitBranch() != null ? line.gitBranch() : gitBranch;
       version = line.version() != null ? line.version() : version;
@@ -199,6 +207,7 @@ public final class Ingester {
     // What a line with no record to put it on says about itself, for the next line of its API message.
     String carried = null;
     String carriedMessageId = null;
+    Boolean paused = null;
 
     List<MessageRecord> batch = new ArrayList<>();
     Map<String, String> contents = new LinkedHashMap<>();
@@ -219,6 +228,7 @@ public final class Ingester {
       // the line being read and the batch being built are held in memory.
       InputStream in = new BufferedInputStream(Channels.newInputStream(channel.position(position)), 1 << 16);
       ByteArrayOutputStream pending = new ByteArrayOutputStream();
+      long start = position;
       long read = position;
       for (int next = in.read(); next >= 0; next = in.read()) {
         read++;
@@ -235,7 +245,15 @@ public final class Ingester {
         batchLines++;
         if (!raw.isEmpty()) {
           TranscriptParser.Line line = parser.parse(raw);
-          if (meta != null) {
+          // A line that does not say when it was written goes with the one before it.
+          if (line.ts() != null) {
+            paused = pauses.cover(line.ts());
+          } else if (paused == null) {
+            Long before = lastTimestamp(file, start);
+            before = before != null ? before : firstTimestamp(file);
+            paused = before != null && pauses.cover(before);
+          }
+          if (meta != null && !paused) {
             meta.observe(line);
           }
           // One API message is written as several lines, each repeating its usage: it is recorded on
@@ -253,7 +271,7 @@ public final class Ingester {
           }
           attributes = attributes == null ? null : redactor.redact(attributes);
           int blockNo = 0;
-          for (TranscriptParser.Block block : line.blocks()) {
+          for (TranscriptParser.Block block : paused ? List.<TranscriptParser.Block>of() : line.blocks()) {
             int thisBlock = blockNo++;
             if (!recordThinking && block.kind().equals(TranscriptParser.THINKING)) {
               continue;
@@ -311,7 +329,7 @@ public final class Ingester {
           }
           // A thinking block whose text is withheld leaves no record, yet its line is the one that
           // says how long the thinking took: the next line of the same message says it instead.
-          if (attributes != null && line.messageId() != null) {
+          if (attributes != null && line.messageId() != null && !paused) {
             carried = attributes;
             carriedMessageId = line.messageId();
           }
@@ -368,6 +386,28 @@ public final class Ingester {
       return null;
     } catch (IOException e) {
       throw new UncheckedIOException(e);
+    }
+  }
+
+  /** The last timestamp in the part of the file before {@code end}, read from its end backwards. */
+  private Long lastTimestamp(Path file, long end) throws IOException {
+    try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ)) {
+      for (long size = 1 << 16; end > 0; size *= 8) {
+        long from = Math.max(0, end - size);
+        InputStream in = Channels.newInputStream(channel.position(from));
+        String[] lines = new String(in.readNBytes((int) (end - from)), StandardCharsets.UTF_8).split("\n");
+        // The first one is cut off, unless the file starts with it.
+        for (int i = lines.length - 1; i >= (from == 0 ? 0 : 1); i--) {
+          Long ts = lines[i].isBlank() ? null : parser.parse(lines[i].strip()).ts();
+          if (ts != null) {
+            return ts;
+          }
+        }
+        if (from == 0 || size > Integer.MAX_VALUE / 8) {
+          break;
+        }
+      }
+      return null;
     }
   }
 

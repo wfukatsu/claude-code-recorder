@@ -455,6 +455,15 @@ final class AppStore {
         }
     }
 
+    /// What to tell the user of an error, in the language of the app where the error knows it.
+    func message(for error: Error) -> String {
+        switch error {
+        case let error as EngineSupervisorError: return error.text(l)
+        case let error as PromptCoachError: return error.text(l)
+        default: return error.localizedDescription
+        }
+    }
+
     // MARK: - Local Refresh (Zero JVM Wake)
 
     func refreshLocalIndicators() {
@@ -633,7 +642,7 @@ final class AppStore {
             } catch is CancellationError {
                 self.noticeMessage = self.l.t("振り返りをキャンセルしました。", "Prompt review cancelled.")
             } catch {
-                self.errorMessage = error.localizedDescription
+                self.errorMessage = message(for: error)
             }
         }
     }
@@ -651,7 +660,7 @@ final class AppStore {
         do {
             try SetupOptimizerStore.deleteReport(report, paths: paths)
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = message(for: error)
         }
         refreshOptimizerReports()
     }
@@ -661,7 +670,7 @@ final class AppStore {
             try draft.save(to: file)
             noticeMessage = l.t("\(file.path) に保存しました。", "Saved to \(file.path).")
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = message(for: error)
         }
     }
 
@@ -712,7 +721,7 @@ final class AppStore {
                 if Task.isCancelled {
                     noticeMessage = l.t("中止しました。", "Cancelled.")
                 } else {
-                    errorMessage = error.localizedDescription
+                    errorMessage = message(for: error)
                 }
             }
         }
@@ -759,13 +768,13 @@ final class AppStore {
         case .sleeping, .starting:
             sseTask?.cancel()
             sseTask = nil
-        case .failed(let msg):
+        case .failed(let error):
             sseTask?.cancel()
             sseTask = nil
             NotificationManager.shared.notifyAlertIfNeeded(
                 key: "engine-error",
                 title: l.t("CCRec: エンジンエラー", "CCRec: Engine Error"),
-                body: msg
+                body: error.text(l)
             )
         }
     }
@@ -839,7 +848,7 @@ final class AppStore {
             errorMessage = nil
             return true
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = message(for: error)
             return false
         }
     }
@@ -851,7 +860,7 @@ final class AppStore {
             noticeMessage = l.t("Anthropic API キーを削除しました。", "Removed Anthropic API key from Keychain.")
             errorMessage = nil
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = message(for: error)
         }
     }
 
@@ -876,7 +885,7 @@ final class AppStore {
             try paths.setPaused(!isPaused)
             refreshLocalIndicators()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = message(for: error)
         }
     }
 
@@ -889,7 +898,7 @@ final class AppStore {
             noticeMessage = l.t("Claude Code フックを設定しました。", "Claude Code hooks installed.")
             errorMessage = nil
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = message(for: error)
         }
     }
 
@@ -900,7 +909,7 @@ final class AppStore {
             noticeMessage = l.t("Claude Code フックを解除しました。", "Claude Code hooks removed.")
             errorMessage = nil
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = message(for: error)
         }
     }
 
@@ -911,7 +920,7 @@ final class AppStore {
             noticeMessage = l.t("CLI を \(dest.path) に設置しました。", "Installed CLI symlink at \(dest.path).")
             errorMessage = nil
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = message(for: error)
         }
     }
 
@@ -922,7 +931,7 @@ final class AppStore {
             refreshLocalIndicators()
             noticeMessage = l.t("CLI のシンボリックリンクを削除しました。", "Removed CLI symlink.")
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = message(for: error)
         }
     }
 
@@ -942,7 +951,7 @@ final class AppStore {
                 try SMAppService.mainApp.unregister()
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = message(for: error)
         }
     }
 
@@ -964,7 +973,7 @@ final class AppStore {
             await loadSessions()
             if selectedSection == .status { await loadStatus() }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = message(for: error)
         }
     }
 
@@ -984,7 +993,7 @@ final class AppStore {
             if selectedSection == .status { await loadStatus() }
             if selectedSection == .network { await loadCrossSessionNetwork() }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = message(for: error)
         }
     }
 
@@ -1008,7 +1017,7 @@ final class AppStore {
             }
             errorMessage = nil
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = message(for: error)
         }
     }
 
@@ -1047,7 +1056,7 @@ final class AppStore {
             }
             errorMessage = nil
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = message(for: error)
         }
     }
 
@@ -1065,7 +1074,7 @@ final class AppStore {
             )
             sessionNetworkRecords = page.records
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = message(for: error)
         }
     }
 
@@ -1085,7 +1094,7 @@ final class AppStore {
             records.append(contentsOf: page.records)
             recordsTotal = page.total
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = message(for: error)
         }
     }
 
@@ -1095,7 +1104,7 @@ final class AppStore {
             let client = try await supervisor.ensureClient()
             fullContents[hash] = try await client.content(hash: hash)
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = message(for: error)
         }
     }
 
@@ -1107,7 +1116,7 @@ final class AppStore {
             crossSessionNetwork = try await client.crossSessionNetwork(account: selectedAccountId, days: crossNetworkDays)
             errorMessage = nil
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = message(for: error)
         }
     }
 
@@ -1123,7 +1132,7 @@ final class AppStore {
             )
             errorMessage = nil
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = message(for: error)
         }
     }
 
@@ -1152,7 +1161,7 @@ final class AppStore {
             } catch {
                 guard extensionsAskedFor == question else { return }
                 extensionList = nil
-                extensionListError = error.localizedDescription
+                extensionListError = message(for: error)
                 return
             }
         }
@@ -1179,7 +1188,7 @@ final class AppStore {
             }
         } catch {
             guard extensionsAskedFor == question else { return }
-            extensionUsageError = error.localizedDescription
+            extensionUsageError = message(for: error)
         }
     }
 
@@ -1195,7 +1204,7 @@ final class AppStore {
                 let detail = try await supervisor.ensureClient().extensionDetail(id: id, account: account)
                 if selectedExtensionId == id { extensionDetail = detail }
             } catch {
-                if selectedExtensionId == id { extensionDetailError = error.localizedDescription }
+                if selectedExtensionId == id { extensionDetailError = message(for: error) }
             }
         }
     }
@@ -1217,7 +1226,7 @@ final class AppStore {
             statusResponse = try await client.status()
             errorMessage = nil
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = message(for: error)
         }
     }
 
@@ -1237,7 +1246,7 @@ final class AppStore {
             noticeMessage = l.t("記録設定を保存しました。", "Recording settings saved.")
             errorMessage = nil
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = message(for: error)
         }
     }
 
@@ -1256,7 +1265,7 @@ final class AppStore {
             noticeMessage = l.t("\(ids.count) 件のセッションを削除しました。", "Deleted \(ids.count) session(s).")
             await loadSessions()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = message(for: error)
         }
     }
 
@@ -1275,7 +1284,7 @@ final class AppStore {
             await loadSessions()
             return res
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = message(for: error)
             return nil
         }
     }
@@ -1291,7 +1300,7 @@ final class AppStore {
             )
             return res
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = message(for: error)
             return nil
         }
     }
@@ -1320,7 +1329,7 @@ final class AppStore {
             errorMessage = nil
             return res
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = message(for: error)
             return nil
         }
     }
@@ -1343,7 +1352,7 @@ final class AppStore {
                 noticeMessage = l.t("Markdown を書き出しました。", "Exported Markdown.")
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = message(for: error)
         }
     }
 

@@ -2,6 +2,7 @@ package dev.ccrec.cli;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.ccrec.model.SessionRecord;
@@ -16,6 +17,7 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileTime;
 import java.time.Duration;
 import java.time.Instant;
@@ -123,6 +125,79 @@ class MainTest {
     queue(home, "current", transcript(dir, "current"), false, Instant.now().plusSeconds(1).toString());
     assertEquals(0, Main.run(new String[] {"ingest", "--session", "other", "--home", home.toString()}));
     assertTrue(Files.getLastModifiedTime(spool.resolve("current.done")).compareTo(marked) > 0);
+  }
+
+  /** A prompt as Claude Code writes it, or with {@code time} null a line that does not say when. */
+  private static String said(String time, String text) {
+    return time == null
+        ? "{\"type\":\"ai-title\",\"aiTitle\":\"" + text + "\"}\n"
+        : "{\"type\":\"user\",\"timestamp\":\"" + time + "\",\"cwd\":\"/work/app\",\"message\":{\"role\":\"user\","
+            + "\"content\":\"" + text + "\"}}\n";
+  }
+
+  private static List<String> recorded(Path home, String sessionId) throws IOException {
+    Properties properties = new Properties();
+    try (InputStream in = Files.newInputStream(home.resolve("database.properties"))) {
+      properties.load(in);
+    }
+    try (RecordStore store = new ScalarDbRecordStore(properties)) {
+      return store.messages(sessionId).stream().map(message -> message.preview()).toList();
+    }
+  }
+
+  @Test
+  void whatWasSaidDuringAPauseIsNotRecordedAfterIt(@TempDir Path dir) throws IOException {
+    Path home = home(dir);
+    Files.writeString(
+        home.resolve("pauses.log"), "garbage\n2026-12-01T02:00:00.000Z 2026-12-01T03:00:00.000Z\n");
+    Path transcript = dir.resolve("talk.jsonl");
+    Path subagents = Files.createDirectories(dir.resolve("talk").resolve("subagents"));
+    Files.writeString(
+        transcript,
+        said("2026-12-01T01:00:00.000Z", "before") + said(null, "Title before")
+            + said("2026-12-01T02:00:00.000Z", "paused") + said(null, "Title paused")
+            + said("2026-12-01T03:00:00.000Z", "after"));
+    Files.writeString(
+        subagents.resolve("agent-a1.jsonl"),
+        said("2026-12-01T02:30:00.000Z", "sub paused") + said("2026-12-01T03:30:00.000Z", "sub after"));
+    Path silent = dir.resolve("silent.jsonl");
+    Files.writeString(silent, said("2026-12-01T02:10:00.000Z", "paused throughout"));
+    queue(home, "talk", transcript, true, null);
+    queue(home, "silent", silent, true, null);
+
+    assertEquals(0, Main.run(new String[] {"ingest", "--home", home.toString()}));
+
+    assertEquals(List.of("after", "before", "sub after"), recorded(home, "talk").stream().sorted().toList());
+    List<SessionRecord> sessions = sessions(home);
+    assertEquals(List.of("talk"), sessions.stream().map(SessionRecord::sessionId).toList());
+    assertEquals("Title before", sessions.get(0).title());
+  }
+
+  @Test
+  void aPauseStillOnIsLeftOutAndStaysOutOnceItEnded(@TempDir Path dir) throws IOException {
+    Path home = home(dir);
+    Path transcript = dir.resolve("talk.jsonl");
+    Files.writeString(
+        transcript, said("2026-12-01T01:00:00.000Z", "before") + said("2026-12-01T02:30:00.000Z", "paused"));
+    // As the app left it up to 1.7.0: an empty file, and the time it was made.
+    Path marker = Files.createFile(home.resolve("paused"));
+    Files.setLastModifiedTime(marker, FileTime.from(Instant.parse("2026-12-01T02:00:00.000Z")));
+    String[] ingest = {"ingest", "--home", home.toString()};
+    queue(home, "talk", transcript, false, Instant.now().toString());
+    assertEquals(0, Main.run(ingest));
+    assertEquals(List.of("before"), recorded(home, "talk"));
+
+    Files.delete(marker);
+    Files.writeString(home.resolve("pauses.log"), "2026-12-01T02:00:00.000Z 2026-12-01T03:00:00.000Z\n");
+    // The first line read now does not say when it was written: the one before it, read past last time, does.
+    Files.writeString(
+        transcript,
+        said(null, "Title paused") + said("2026-12-01T03:30:00.000Z", "after"),
+        StandardOpenOption.APPEND);
+    queue(home, "talk", transcript, false, Instant.now().plusSeconds(1).toString());
+    assertEquals(0, Main.run(ingest));
+    assertEquals(List.of("before", "after"), recorded(home, "talk"));
+    assertNull(sessions(home).get(0).title());
   }
 
   @Test

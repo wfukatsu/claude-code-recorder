@@ -595,12 +595,15 @@ ccrec delete --before 2026-07-01          # その日の 0 時より前に動き
 
 | やりたいこと | 方法 |
 |---|---|
-| 一時的に何も記録しない | 環境変数 `CCREC_DISABLE=1` を設定して Claude Code を起動する |
+| 一時的に何も記録しない | `ccrec pause` を実行する。再開は `ccrec resume`（macOS アプリではメニューバーのボタン） |
+| 1 回の Claude Code の起動だけ記録しない | 環境変数 `CCREC_DISABLE=1` を設定して起動する |
 | あるプロジェクトを記録しない | プロジェクトの直下に空のファイル `.ccrec-ignore` を置く |
 | thinking を記録しない | `~/.ccrec/config.json` で `"recordThinking": false` にする |
 | 特定の種類を記録しない | `~/.ccrec/config.json` の `"exclude"` に種類を書く |
 
 `.ccrec-ignore` は、置いたディレクトリより下のどこで作業していても効きます。一度該当したセッションは、ほかのディレクトリに移っても最後まで記録されません。
+
+`ccrec pause` は、すべてのセッションに効きます。`ccrec resume` までのやりとりは、その後に同じセッションを続けても、後からインポートしても記録されません。
 
 `exclude` の例です。ほかのフックの実行結果を記録から外します。フックを多く入れた環境では、これが記録の半分近くを占めることがあります。
 
@@ -685,6 +688,7 @@ rm -rf ~/.ccrec          # 記録したデータをすべて消す
 
 - `ccrec doctor` で `hooks installed` が `ok` かを確かめます。
 - プロジェクトやその上のディレクトリに `.ccrec-ignore` が無いか、`CCREC_DISABLE=1` が設定されていないかを確かめます。
+- 一時停止していないかを確かめます。停止中なら `ccrec doctor` にそう出ます。`ccrec resume` で再開します。
 - `~/.ccrec/logs/ingest.log` に、取り込みを起動した時刻と結果が残っています。`~/.ccrec/logs/hook.err` にはフックのエラーが残ります。
 
 **Node.js を入れ替えたら記録されなくなった。**
@@ -718,6 +722,7 @@ rm -rf ~/.ccrec          # 記録したデータをすべて消す
 | `ccrec install-hooks [--project \| --settings <ファイル>]` | 記録用のフックを追加する |
 | `ccrec uninstall-hooks [--project \| --settings <ファイル>]` | フックを外す |
 | `ccrec doctor` | 動く状態かを確かめる |
+| `ccrec pause`、`ccrec resume` | 記録を一時停止する、再開する |
 | `ccrec whoami` | 記録が付くアカウントを表示する |
 | `ccrec import <ファイル\|ディレクトリ>...` | トランスクリプトを取り込む |
 | `ccrec ingest` | キューに残っている分を記録する（通常は自動） |
@@ -750,6 +755,7 @@ rm -rf ~/.ccrec          # 記録したデータをすべて消す
 | `~/.ccrec/database.properties` | 保存先の設定 |
 | `~/.ccrec/config.json` | 記録の設定（`recordThinking`、`redact`、`exclude`） |
 | `~/.ccrec/spool/` | フックが置く記録の依頼と、その状態 |
+| `~/.ccrec/paused`、`~/.ccrec/pauses.log` | 今の一時停止と、終わった一時停止の時刻。その間のやりとりを記録から外すために使う |
 | `~/.ccrec/logs/ingest.log` | 取り込みを起動した時刻と結果 |
 | `~/.ccrec/logs/hook.err` | フックのエラー |
 | `~/.ccrec/drivers/` | 追加の JDBC ドライバーを置く場所 |
