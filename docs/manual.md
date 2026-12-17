@@ -79,24 +79,11 @@ The last line says which account recordings are filed under. For a line that say
 
 ### The macOS app
 
-The app is optional. It shows the same recordings (`~/.ccrec`) in a window and in the menu bar, and needs macOS 14 or later.
+The app is optional. It shows the same recordings (`~/.ccrec`) in a window and in the menu bar, and needs macOS 14 or later. Java is inside it, so if the app is all you use, nothing else in this chapter is needed.
 
-1. Download the `.dmg` from the [latest release](https://github.com/wfukatsu/claude-code-recorder/releases/latest): `arm64` for a Mac with Apple silicon, `x86_64` for an Intel Mac.
-2. Open it and put `CCRec.app` into the Applications folder.
-3. Open the app. macOS stops it the first time, as described below.
+![The Sessions screen of the macOS app](images/en/app-sessions.jpg)
 
-#### Opening it the first time
-
-The app is not notarized by Apple, so macOS says that it cannot check it for malicious software. Go on only when you downloaded it from the release page of this repository.
-
-1. Close the warning with "Done". Do not choose "Move to Trash".
-2. Open System Settings > Privacy & Security and scroll down to Security.
-3. Click "Open Anyway" next to the message about CCRec. The button is there for about an hour after you tried to open the app.
-4. Confirm, and enter your login password when asked.
-
-From then on it opens as any other app. A new version may ask again. Apple describes the steps in [Open a Mac app from an unknown developer](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac).
-
-The `ccrec` command installed with npm is not affected.
+[Using the macOS app](app-guide.md) explains, with pictures, how to download it, how to open it the first time, and what each screen does. The `ccrec` command installed with npm is not affected.
 
 ## 2. Recording
 
@@ -294,6 +281,8 @@ Whether recording is working. It is `ccrec doctor` in a browser.
 
 "Export as Markdown" at the top right of a session's page saves its conversation as a Markdown file: the prompts and the answers in order, then each sub-agent's under a heading of its own. Choose whether to include the tool calls with their results, and the thinking; both are folded under the answer they belong to. The file is named after the day and the title, such as `2026-10-08_Fix-paging-in-the-order-list_a1a1a1a1.md`. [`ccrec export`](#exporting-as-markdown-1) writes the same file.
 
+![Choosing what to export](images/en/ui-export.jpg)
+
 ### Deleting from the browser
 
 ![Confirming a deletion](images/en/ui-delete.jpg)
@@ -305,59 +294,13 @@ Either way a confirmation appears. "Delete" deletes. **It cannot be undone.** Wh
 
 When a filter hides a row, its tick is dropped. A session you cannot see is never deleted.
 
-### Finding extensions you do not use (macOS app)
+### What only the macOS app has
 
-This one is in the macOS app, not in the browser. "Extensions" (`⌘7`) lists the skills, commands, rules, `CLAUDE.md` files and subagents Claude Code has on this Mac, and what the recordings show of their use.
+These screens are in the macOS app, not in the browser.
 
-1. Open "Extensions". "To Review" is shown first: what is enabled, with no use recorded in the period. "Used" and "All" show the rest of the list.
-2. The rows are grouped by plugin, your own setup, and projects. Click the triangle to open a group. Plugins of which nothing at all was used come first, and are marked.
-3. Change the period, search, or filter to narrow the list. While you search, the groups with a match are open.
-4. Select a row to read its text, where it is, and why it is or is not in use. A session under "Sessions that used it" opens on a click.
-
-Looking at the list changes nothing. How to change something is in the next section.
-
-"No use recorded" is not "never used". Use from before ccrec was installed, in a deleted session, or left out of the recording is not known. What each state means is in the [reference](reference.md#extensions-of-claude-code).
-
-### Making, managing and sharing extensions (macOS app)
-
-The same "Extensions" screen can change them. Before anything is done you see what it is done to, the scope, and the command that runs or the setting that is rewritten. Nothing changes until you agree. Running sessions see the change after `/reload-plugins` or a restart.
-
-**Making one from past exchanges**
-
-1. Click "Make…". On the left is what the recordings of the last 90 days speak for, such as work you ask for again and again and instructions you repeat.
-2. Click "Ask for This" on one of them, or write what you want in your own words on the right. Choose the kind (skill, command, subagent, rule) and where to save it, if you like.
-3. Click "Write the Draft". A model writes it from your earlier prompts about the same thing, what was done then, and what you had to set right. It runs the same way as the Setup Optimizer.
-4. Read the draft, change it if needed, and save it. It never replaces one of the same name.
-
-"Open a Simple Draft" opens a draft put together from the recordings without a model. "Write from Nothing…" lets you write it all yourself.
-
-**Your own and a project's extensions**
-
-Select an item; the buttons are at the top of its details.
-
-| Button | What it does |
-|---|---|
-| Edit | Changes the text. If the file was changed since you opened it, it is not saved and you are told |
-| Disable, Enable | Changes `skillOverrides` for a skill, and `Agent(name)` in `permissions.deny` for a subagent: in `~/.claude/settings.json` for your own, in `.claude/settings.local.json` for a project's. There is no setting that turns off one command or one rule |
-| Delete | Moves it to the Trash, a skill with its whole folder. Of a link, only the link |
-| More → Copy To, Move To | Between your own and a project's, or between projects |
-
-Only the one value in a settings file changes. The file as it was is kept in `~/.ccrec/backups/`.
-
-**Plugins**
-
-Select the heading of a plugin in the list, or click "Plugins…". You can enable, disable, update and uninstall plugins, search for and install them, add and remove marketplaces, and turn automatic updates of a marketplace on or off. "Update All…" checks the marketplaces and then updates everything. A plugin that asks for values has "Options…"; what you type goes to `claude` on its standard input, and the app does not keep it. This uses the `claude` command.
-
-A plugin is handled as a whole: one skill of it cannot be turned off alone. What comes with Claude Code, is synced from claude.ai or is managed by an organization cannot be changed here. A plugin can run programs with your rights, so install only what you trust.
-
-**Sharing them as a package**
-
-1. Click "Package…" and choose the skills, commands and subagents to put in.
-2. Give it a name, a description, a version and a folder.
-3. Lines that may hold a secret, paths of this Mac and email addresses are listed, and you have to confirm them first. The check does not find everything, so read the files before you share them. `.env` files, key files and links are left out.
-4. Click "Make". You get a folder with the plugin and a marketplace definition, and a ZIP. The result of `claude plugin validate` is shown too.
-
-Put the folder into a Git repository, and others can use it with `/plugin marketplace add <owner>/<repository>` and `/plugin install <name>@<marketplace>`. The app itself publishes and uploads nothing. Made again in the same folder, the version goes up by one and the other plugins there stay. Claude Code's plugins cannot carry rules or `CLAUDE.md` files.
+- [Prompt Coach](app-guide.md#prompt-coach) and [Setup Optimizer](app-guide.md#setup-optimizer) report, in the app, how to improve your prompts and your Claude Code setup.
+- [Extensions](app-guide.md#extensions) finds skills and plugins you do not use, and lets you turn off, change, make and share them.
+- [Database Purge](app-guide.md#database-purge) deletes the recordings of a period, an account or a project together.
 
 ## 4. Looking from the command line
 
@@ -609,12 +552,7 @@ ccrec optimize --category hooks --limit 5
 
 The analysis quotes your prompts, with credentials masked. Reports go to `~/.ccrec/setup-optimizer/reports/` and the record of each run to `~/.ccrec/setup-optimizer/runs/`, both readable by you only.
 
-In the macOS app, "Setup Optimizer" (`⌘8`) does the same:
-
-1. Pick the target, the period and the category, and press "Find Proposals". It uses the API key or `claude -p` chosen under Settings → API Keys, as Prompt Coach does. The analysis, with quotes from prompts and a list of your setup, goes to the model.
-2. Read the report in the preview or as raw text. "Copy" copies all of it.
-3. Under "Drafts", copy a draft, or press "Save…" to write it to its file. The app asks first. A file that exists is never written over: the draft goes beside it, with `.proposed` at the end, for you to merge. Only Claude Code's own files (in a `.claude` folder, `CLAUDE.md`, `.mcp.json`) can be saved to.
-4. "Delete…" deletes a report. The record of its run stays, for the next comparison.
+In the macOS app, "Setup Optimizer" (`⌘8`) does the same. The steps are in [Using the macOS app](app-guide.md#setup-optimizer).
 
 ## 5. Deleting recordings
 

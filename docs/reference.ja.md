@@ -176,7 +176,7 @@ API は次のとおりです。どれもトークンが必要です。
 
 ## Claude Code の拡張機能
 
-macOS アプリの「拡張機能」画面は、設置されているものと記録を突き合わせます。Claude Code のファイルと設定を要求のたびに読み、メモリだけに置きます。エンジンは何も書き込みません。変更は、確認のあとにアプリが行います（[操作マニュアル](manual.ja.md#拡張機能を作る管理する配るmacos-アプリ)）。
+macOS アプリの「拡張機能」画面は、設置されているものと記録を突き合わせます。Claude Code のファイルと設定を要求のたびに読み、メモリだけに置きます。エンジンは何も書き込みません。変更は、確認のあとにアプリが行います（[macOS アプリの使い方](app-guide.ja.md#拡張機能を管理する)）。
 
 ### 一覧に出るもの
 
@@ -259,7 +259,7 @@ npm pack        # 配布用 .tgz（ビルド込み）
 
 ### ドキュメント
 
-ドキュメントは英語で書き、それぞれに日本語版を並べています。`README.md` と `README.ja.md`、`docs/manual.md` と `docs/manual.ja.md`、`docs/reference.md` と `docs/reference.ja.md` です。どの文書も、先頭にもう一方の言語へのリンクがあります。画面の画像は `docs/images/en/` と `docs/images/ja/` に分けています。
+ドキュメントは英語で書き、それぞれに日本語版を並べています。`README.md` と `README.ja.md`、`docs/manual.md` と `docs/manual.ja.md`、`docs/app-guide.md` と `docs/app-guide.ja.md`、`docs/reference.md` と `docs/reference.ja.md` です。どの文書も、先頭にもう一方の言語へのリンクがあります。画面の画像は `docs/images/en/` と `docs/images/ja/` に分けています。`ui-*` はブラウザ、`app-*` は macOS アプリの画面です。画像は架空のデータで撮ります。本物の記録を写さないでください。
 
 アイコンは `engine/src/main/resources/ui/icon.svg` に描いてあります（プロンプトと録画中のランプ）。`docs/images/icon.svg` は README 用の写しです。隣の PNG と ICO は SVG から作ったものなので、SVG を変えたら作り直してください。
 
