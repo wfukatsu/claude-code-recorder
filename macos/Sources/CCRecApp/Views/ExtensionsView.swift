@@ -4,8 +4,9 @@ import SwiftUI
 /// The extensions of Claude Code on this Mac, and what the recordings show of their use.
 struct ExtensionsView: View {
     @Bindable var store: AppStore
-    /// Empty for the order of the query, which puts what may be tidied away first.
-    @State private var sortOrder: [KeyPathComparator<ExtensionRow>] = []
+    /// Empty for the order of the query. Sorting is within each group.
+    @State private var sortOrder: [KeyPathComparator<ExtensionLine>] = []
+    @State private var selectedGroupId: String?
     @State private var showsNotes = false
 
     private var allRows: [ExtensionRow] {
@@ -15,18 +16,30 @@ struct ExtensionsView: View {
 
     private var notInstalledReason: NotInstalledReason? { store.extensionList?.notInstalledReason }
 
+    /// Without this Mac's state nothing is a candidate, and everything is there because it was used.
+    private var tab: ExtensionTab { notInstalledReason == nil ? store.extensionTab : .all }
+
+    /// A heading can be selected, to move over it with the keyboard, but has no details.
     private var selection: Binding<String?> {
-        Binding(get: { store.selectedExtensionId }, set: { store.selectExtension($0) })
+        Binding(
+            get: { store.selectedExtensionId ?? selectedGroupId },
+            set: { id in
+                let isGroup = id?.hasPrefix("group:") == true
+                selectedGroupId = isGroup ? id : nil
+                store.selectExtension(isGroup ? nil : id)
+            }
+        )
     }
 
     var body: some View {
         let l = store.l
         let all = allRows
         let queried = store.extensionQuery.apply(to: all)
-        let rows = sortOrder.isEmpty ? queried : queried.sorted(using: sortOrder)
+        let groups = ExtensionGroup.of(queried.filter(tab.contains), in: all)
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
                 header(l)
+                if notInstalledReason == nil { tabs(queried, groups, l) }
                 filters(all, l)
                 notes(l)
             }
@@ -36,7 +49,7 @@ struct ExtensionsView: View {
             .layoutPriority(1)
             Divider()
             HSplitView {
-                list(rows, isEmpty: all.isEmpty, l)
+                list(groups, isEmpty: all.isEmpty, l)
                     .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
                 if let selected = all.first(where: { $0.id == store.selectedExtensionId }) {
                     ExtensionDetailView(store: store, row: selected)
@@ -50,6 +63,7 @@ struct ExtensionsView: View {
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
         .background(CCRecTheme.canvas)
         .onAppear { Task { await store.loadExtensions() } }
+        .onChange(of: store.extensionQuery.isFiltering) { store.closedExtensionGroups = [] }
         .onChange(of: store.extensionDays) { Task { await store.loadExtensions() } }
         .onChange(of: store.selectedAccountId) { Task { await store.loadExtensions() } }
     }
@@ -91,6 +105,65 @@ struct ExtensionsView: View {
         }
     }
 
+    private func tabs(_ queried: [ExtensionRow], _ groups: [ExtensionGroup], _ l: L10n) -> some View {
+        HStack(spacing: 10) {
+            Picker(l.t("表示", "Show"), selection: $store.extensionTab) {
+                ForEach(ExtensionTab.allCases, id: \.self) { tab in
+                    Text(tabLabel(tab, queried, l)).tag(tab)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            .onChange(of: store.extensionTab) { _, tab in
+                if tab == .candidates { store.extensionQuery.clearStates() }
+                sortOrder = []
+            }
+            if tab == .candidates {
+                Text(l.t(
+                    "有効なのに、期間内の使用の記録がないものです。不要とは限りません。",
+                    "Enabled, with no use recorded in the period. That does not mean unneeded."
+                ))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+            }
+            Spacer(minLength: 0)
+            if groups.count > 1 {
+                let anyOpen = groups.contains { isOpen($0.id) }
+                Button(anyOpen ? l.t("すべて閉じる", "Close All") : l.t("すべて開く", "Open All")) {
+                    for group in groups { setOpen(group.id, !anyOpen) }
+                }
+                .controlSize(.small)
+            }
+        }
+    }
+
+    private func tabLabel(_ tab: ExtensionTab, _ queried: [ExtensionRow], _ l: L10n) -> String {
+        let name: String
+        switch tab {
+        case .candidates: name = l.t("見直し候補", "To Review")
+        case .used: name = l.t("使用あり", "Used")
+        case .all: name = l.t("すべて", "All")
+        }
+        // Until the use is known only the whole list can be counted.
+        guard tab == .all || store.extensionUsage != nil else { return name }
+        return "\(name) \(queried.count(where: tab.contains))"
+    }
+
+    private func isOpen(_ id: String) -> Bool {
+        store.extensionQuery.isFiltering
+            ? !store.closedExtensionGroups.contains(id) : store.openExtensionGroups.contains(id)
+    }
+
+    private func setOpen(_ id: String, _ open: Bool) {
+        if store.extensionQuery.isFiltering {
+            if open { store.closedExtensionGroups.remove(id) } else { store.closedExtensionGroups.insert(id) }
+        } else {
+            if open { store.openExtensionGroups.insert(id) } else { store.openExtensionGroups.remove(id) }
+        }
+    }
+
     private func filters(_ all: [ExtensionRow], _ l: L10n) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
@@ -113,6 +186,8 @@ struct ExtensionsView: View {
                         case .plugin(let id): return id
                         }
                     }
+                }
+                if notInstalledReason == nil, tab != .candidates {
                     filter(l.t("設置", "Installed"), $store.extensionQuery.installed, [.installed, .recorded], l) {
                         $0.label(l)
                     }
@@ -122,11 +197,13 @@ struct ExtensionsView: View {
                         $0.label(l)
                     }
                 }
-                filter(
-                    l.t("使用", "Use"), $store.extensionQuery.usage,
-                    [.used, .usedUncounted, .loaded, ExtensionUsageState.none, .undecidable], l
-                ) {
-                    $0.label(l)
+                if tab != .candidates {
+                    filter(
+                        l.t("使用", "Use"), $store.extensionQuery.usage,
+                        [.used, .usedUncounted, .loaded, ExtensionUsageState.none, .undecidable], l
+                    ) {
+                        $0.label(l)
+                    }
                 }
                 if store.extensionQuery.isFiltering {
                     Button(l.t("条件を解除", "Clear")) { store.extensionQuery.clear() }
@@ -231,19 +308,20 @@ struct ExtensionsView: View {
     // MARK: - The list
 
     @ViewBuilder
-    private func list(_ rows: [ExtensionRow], isEmpty: Bool, _ l: L10n) -> some View {
+    private func list(_ groups: [ExtensionGroup], isEmpty: Bool, _ l: L10n) -> some View {
         let waitsForUsage = store.extensionUsage == nil && store.extensionUsageError == nil
+        let needsUsage = isEmpty || tab != .all || store.extensionQuery.usage != nil
         if let error = store.extensionListError {
             failure(l.t("一覧を取得できませんでした", "The list could not be read"), error, l) {
                 Task { await store.loadExtensions(reload: true) }
             }
         } else if store.extensionList == nil {
             ProgressView(l.t("拡張機能を調べています…", "Looking for extensions…"))
-        } else if !rows.isEmpty {
-            table(rows, l)
-        } else if waitsForUsage, isEmpty || store.extensionQuery.usage != nil {
+        } else if !groups.isEmpty {
+            table(groups, l)
+        } else if waitsForUsage, needsUsage {
             ProgressView(l.t("使用の記録を集計しています…", "Reading the recorded use…"))
-        } else if let error = store.extensionUsageError, isEmpty || store.extensionQuery.usage != nil {
+        } else if let error = store.extensionUsageError, needsUsage {
             failure(l.t("使用の記録を集計できませんでした", "The recorded use could not be read"), error, l) {
                 Task { await store.retryExtensionUsage() }
             }
@@ -255,6 +333,13 @@ struct ExtensionsView: View {
                     "設置されているものも、期間内の使用の記録も見つかりませんでした。",
                     "Nothing is installed, and no use was recorded in the period."
                 ))
+            )
+        } else if !store.extensionQuery.isFiltering {
+            ContentUnavailableView(
+                tab == .candidates
+                    ? l.t("見直し候補はありません", "Nothing to review")
+                    : l.t("使用の記録はありません", "No use recorded"),
+                systemImage: tab == .candidates ? "checkmark.circle" : "puzzlepiece.extension"
             )
         } else {
             ContentUnavailableView {
@@ -277,44 +362,138 @@ struct ExtensionsView: View {
         }
     }
 
-    private func table(_ rows: [ExtensionRow], _ l: L10n) -> some View {
+    @ViewBuilder
+    private func table(_ groups: [ExtensionGroup], _ l: L10n) -> some View {
         ScrollViewReader { proxy in
-            Table(rows, selection: selection, sortOrder: $sortOrder, columnCustomization: .constant(columns)) {
-                TableColumn(l.t("名前", "Name"), value: \.name) { row in
-                    Text(row.name).fontWeight(.medium).help(row.name)
+            Group {
+                if tab == .candidates {
+                    candidateTable(groups, l)
+                } else {
+                    stateTable(groups, l)
                 }
-                .width(min: 110, ideal: 150)
-                TableColumn(l.t("種類", "Kind"), value: \.kindOrder) { Text($0.item.kind.label(l)) }
-                    .width(min: 60, ideal: 76)
-                TableColumn(l.t("入手元と適用範囲", "Source and Scope"), value: \.sourceOrder) { row in
-                    Text(source(of: row.item, l)).help(row.item.project ?? row.item.plugin?.id ?? "")
-                }
-                .width(min: 80, ideal: 112)
-                .customizationID("source")
-                TableColumn(l.t("設置", "Installed"), value: \.installedOrder) { Text($0.item.installed?.label(l) ?? "") }
-                    .width(min: 52, ideal: 56)
-                    .customizationID("installed")
-                TableColumn(l.t("有効", "Enabled"), value: \.enabledOrder) { row in
-                    Text(row.item.enabled?.label(l) ?? "")
-                        .foregroundStyle(row.item.enabled == .enabled ? .primary : .secondary)
-                        .help(row.item.enabled?.label(l) ?? "")
-                }
-                .width(min: 44, ideal: 56)
-                .customizationID("enabled")
-                TableColumn(l.t("使用", "Use"), value: \.usageOrder) { usageCell($0, l) }
-                    .width(min: 80, ideal: 136)
-                TableColumn(l.t("使用回数", "Times Used"), value: \.count) { row in
-                    Text(row.use.flatMap { countLabel($0.count, row.item.kind, l) } ?? "").monospacedDigit()
-                }
-                .width(min: 70, ideal: 84)
-                TableColumn(l.t("最終使用日時", "Last Used"), value: \.lastAt) { row in
-                    Text(row.use?.lastAt.map(timestamp) ?? "").monospacedDigit()
-                }
-                .width(min: 80, ideal: 116)
             }
             // The usage changes the order under the person's eyes; keep what they look at in view.
             .onChange(of: store.extensionUsage) { showSelected(proxy) }
             .onAppear { showSelected(proxy) }
+        }
+    }
+
+    /// The states are the same in every candidate, so their room goes to what the item is for.
+    private func candidateTable(_ groups: [ExtensionGroup], _ l: L10n) -> some View {
+        Table(of: ExtensionLine.self, selection: selection, sortOrder: $sortOrder) {
+            TableColumn(l.t("名前", "Name"), value: \.name) { nameCell($0, l) }
+                .width(min: 170, ideal: 250)
+            TableColumn(l.t("種類", "Kind"), value: \.kindOrder) { kindCell($0, l) }
+                .width(min: 60, ideal: 90, max: 120)
+            TableColumn(l.t("説明", "Description"), value: \.summary) { line in
+                if let group = line.group {
+                    groupNote(group, l)
+                } else {
+                    Text(line.summary).foregroundStyle(.secondary).lineLimit(1).help(line.summary)
+                }
+            }
+            .width(min: 120, ideal: 420)
+        } rows: {
+            lines(groups)
+        }
+    }
+
+    private func stateTable(_ groups: [ExtensionGroup], _ l: L10n) -> some View {
+        Table(of: ExtensionLine.self, selection: selection, sortOrder: $sortOrder, columnCustomization: .constant(columns)) {
+            TableColumn(l.t("名前", "Name"), value: \.name) { nameCell($0, l) }
+                .width(min: 150, ideal: 230)
+            TableColumn(l.t("種類", "Kind"), value: \.kindOrder) { kindCell($0, l) }
+                .width(min: 60, ideal: 90, max: 120)
+            TableColumn(l.t("設置", "Installed"), value: \.installedOrder) { Text($0.row?.item.installed?.label(l) ?? "") }
+                .width(min: 52, ideal: 56)
+                .customizationID("installed")
+            TableColumn(l.t("有効", "Enabled"), value: \.enabledOrder) { line in
+                Text(line.row?.item.enabled?.label(l) ?? "")
+                    .foregroundStyle(line.row?.item.enabled == .enabled ? .primary : .secondary)
+                    .help(line.row?.item.enabled?.label(l) ?? "")
+            }
+            .width(min: 44, ideal: 56)
+            .customizationID("enabled")
+            TableColumn(l.t("使用", "Use"), value: \.usageOrder) { line in
+                if let group = line.group {
+                    groupNote(group, l)
+                } else if let row = line.row {
+                    usageCell(row, l)
+                }
+            }
+            .width(min: 80, ideal: 136)
+            TableColumn(l.t("使用回数", "Times Used"), value: \.count) { line in
+                Text(line.row.flatMap { countLabel($0.count, $0.item.kind, l) } ?? "").monospacedDigit()
+            }
+            .width(min: 70, ideal: 84)
+            TableColumn(l.t("最終使用日時", "Last Used"), value: \.lastAt) { line in
+                Text(line.row?.use?.lastAt.map(timestamp) ?? "").monospacedDigit()
+            }
+            .width(min: 80, ideal: 116)
+        } rows: {
+            lines(groups)
+        }
+    }
+
+    @TableRowBuilder<ExtensionLine>
+    private func lines(_ groups: [ExtensionGroup]) -> some TableRowContent<ExtensionLine> {
+        if notInstalledReason != nil {
+            ForEach(sorted(groups.flatMap(\.rows))) { TableRow($0) }
+        } else {
+            ForEach(groups) { group in
+                DisclosureTableRow(
+                    ExtensionLine(group),
+                    isExpanded: Binding(get: { isOpen(group.id) }, set: { setOpen(group.id, $0) })
+                ) {
+                    ForEach(sorted(group.rows)) { TableRow($0) }
+                }
+            }
+        }
+    }
+
+    private func sorted(_ rows: [ExtensionRow]) -> [ExtensionLine] {
+        let lines = rows.map { ExtensionLine($0) }
+        return sortOrder.isEmpty ? lines : lines.sorted(using: sortOrder)
+    }
+
+    @ViewBuilder
+    private func nameCell(_ line: ExtensionLine, _ l: L10n) -> some View {
+        if let group = line.group {
+            groupName(group, l).lineLimit(1).help(group.source.help)
+        } else if let row = line.row {
+            (Text(row.name).fontWeight(.medium)
+                + Text(row.item.project.map { "  " + shortPath($0) } ?? "").foregroundStyle(.secondary))
+                .lineLimit(1)
+                .help([row.name, row.item.project].compactMap { $0 }.joined(separator: "\n"))
+        }
+    }
+
+    private func groupName(_ group: ExtensionGroup, _ l: L10n) -> Text {
+        switch group.source {
+        case .plugin(let id):
+            let parts = id.split(separator: "@", maxSplits: 1)
+            return Text(parts.first.map(String.init) ?? id).fontWeight(.semibold)
+                + Text(parts.count > 1 ? " @\(parts[1])" : "").foregroundStyle(.secondary)
+        case .personal: return Text(l.t("個人の設定", "Personal")).fontWeight(.semibold)
+        case .project: return Text(l.t("プロジェクト", "Projects")).fontWeight(.semibold)
+        case .other: return Text(l.t("記録にだけあるもの", "Recorded only")).fontWeight(.semibold)
+        }
+    }
+
+    @ViewBuilder
+    private func kindCell(_ line: ExtensionLine, _ l: L10n) -> some View {
+        if let group = line.group {
+            Text(l.t("\(group.rows.count) 件", "\(group.rows.count)")).monospacedDigit().foregroundStyle(.secondary)
+        } else if let row = line.row {
+            Text(row.item.kind.label(l))
+        }
+    }
+
+    @ViewBuilder
+    private func groupNote(_ group: ExtensionGroup, _ l: L10n) -> some View {
+        if group.isUnusedPlugin {
+            let text = l.t("プラグイン全体で使用の記録なし", "No use recorded of the whole plugin")
+            Text(text).foregroundStyle(.orange).lineLimit(1).help(text)
         }
     }
 
@@ -324,10 +503,10 @@ struct ExtensionsView: View {
     }
 
     /// Without this Mac's state there is nothing to say in these columns.
-    private var columns: TableColumnCustomization<ExtensionRow> {
-        var columns = TableColumnCustomization<ExtensionRow>()
+    private var columns: TableColumnCustomization<ExtensionLine> {
+        var columns = TableColumnCustomization<ExtensionLine>()
         if notInstalledReason != nil {
-            for id in ["source", "installed", "enabled"] { columns[visibility: id] = .hidden }
+            for id in ["installed", "enabled"] { columns[visibility: id] = .hidden }
         }
         return columns
     }
@@ -396,7 +575,7 @@ private struct ExtensionDetailView: View {
     private func state(_ l: L10n) -> some View {
         section(l.t("状態", "State")) {
             if row.item.scope != nil {
-                field(l.t("入手元と適用範囲", "Source and scope"), source(of: row.item, l, full: true))
+                field(l.t("入手元と適用範囲", "Source and scope"), source(of: row.item, l))
             }
             if let version = row.item.plugin?.version {
                 field(l.t("プラグインの版", "Plugin version"), version)
@@ -635,9 +814,9 @@ private func shortPath(_ path: String) -> String {
     URL(fileURLWithPath: path).lastPathComponent
 }
 
-private func source(of item: ExtensionItem, _ l: L10n, full: Bool = false) -> String {
+private func source(of item: ExtensionItem, _ l: L10n) -> String {
     guard let scope = item.scope else { return "" }
-    let detail = item.plugin?.id ?? item.project.map { full ? $0 : shortPath($0) }
+    let detail = item.plugin?.id ?? item.project
     return detail.map { "\(scope.label(l)): \($0)" } ?? scope.label(l)
 }
 
@@ -647,6 +826,13 @@ private func countLabel(_ count: Int, _ kind: ExtensionKind, _ l: L10n) -> Strin
     switch kind {
     case .rule, .instructions: return l.t("\(count) 回読み込み", count == 1 ? "loaded once" : "loaded \(count) times")
     default: return l.t("\(count) 回呼び出し", count == 1 ? "called once" : "called \(count) times")
+    }
+}
+
+private extension ExtensionGroup.Source {
+    var help: String {
+        if case .plugin(let id) = self { return id }
+        return ""
     }
 }
 

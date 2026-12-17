@@ -309,9 +309,10 @@ When a filter hides a row, its tick is dropped. A session you cannot see is neve
 
 This one is in the macOS app, not in the browser. "Extensions" (`⌘7`) lists the skills, commands, rules, `CLAUDE.md` files and subagents Claude Code has on this Mac, and what the recordings show of their use.
 
-1. Open "Extensions". The list comes first; the "Use" column fills in once the recordings are read.
-2. Look at the top rows: they are enabled, and no use of them is recorded in the period. Change the period, search, or filter to narrow the list.
-3. Select a row to read its text, where it is, and why it is or is not in use. A session under "Sessions that used it" opens on a click.
+1. Open "Extensions". "To Review" is shown first: what is enabled, with no use recorded in the period. "Used" and "All" show the rest of the list.
+2. The rows are grouped by plugin, your own setup, and projects. Click the triangle to open a group. Plugins of which nothing at all was used come first, and are marked.
+3. Change the period, search, or filter to narrow the list. While you search, the groups with a match are open.
+4. Select a row to read its text, where it is, and why it is or is not in use. A session under "Sessions that used it" opens on a click.
 
 The app changes nothing. Remove or disable an extension in Claude Code or in its folder.
 
