@@ -81,6 +81,7 @@ struct SetupOptimizerView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(CCRecTheme.canvas)
         }
+        .extensionManaging(store)
         .onAppear {
             store.refreshOptimizerReports()
             store.refreshAPIKeyStatus()
@@ -295,7 +296,11 @@ struct SetupOptimizerView: View {
                                 Spacer()
                                 Button(l.t("コピー", "Copy")) { copy(draft.content) }
                                 if let file = try? draft.destination() {
-                                    Button(l.t("保存…", "Save…")) { toSave = PendingSave(draft: draft, file: file) }
+                                    if let own = ExtensionDraft(path: draft.path, content: draft.content) {
+                                        Button(l.t("編集して保存…", "Edit and Save…")) { store.extensionManager.write(own, in: place(of: draft)) }
+                                    } else {
+                                        Button(l.t("保存…", "Save…")) { toSave = PendingSave(draft: draft, file: file) }
+                                    }
                                 }
                             }
                             .controlSize(.small)
@@ -316,6 +321,13 @@ struct SetupOptimizerView: View {
                 MarkdownPreviewView(markdown: report.markdown).padding(.vertical, 4)
             }
         }
+    }
+
+    /// The project the draft's path is in, or the person's own folder.
+    private func place(of draft: OptimizeDraft) -> ExtensionPlace {
+        let path = (draft.path as NSString).expandingTildeInPath
+        guard let claude = path.range(of: "/.claude/"), !path.hasPrefix(store.paths.claudeConfigDir.path + "/") else { return .personal }
+        return .project(String(path[..<claude.lowerBound]))
     }
 
     private func copy(_ text: String) {

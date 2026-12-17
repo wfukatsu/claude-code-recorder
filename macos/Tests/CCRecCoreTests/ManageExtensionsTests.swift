@@ -94,6 +94,20 @@ struct ManageExtensionsTests {
         #expect(try await plugins.available().map(\.source) == ["github a/b", "./y"])
     }
 
+    @Test("a plugin's options are given on standard input, not as arguments")
+    func options() async throws {
+        defer { try? fm.removeItem(at: folder) }
+        let plugins = try fakeClaude(#"""
+            case "$*" in *--values-stdin*) cat > "$(dirname "$0")/given"; echo '{"saved":["token"]}'; exit;; esac
+            echo '{"schema":{"token":{"title":"Token","sensitive":true},"url":{"title":"URL","required":true}},"inputs":{"url":"http://x","token":""},"configured":["url"]}'
+            """#)
+        let options = try await plugins.options(of: "p@m")
+        #expect(options.map(\.name) == ["url", "token"] && options[0].value == "http://x" && options[1].isSecret && !options[1].isSet)
+        try await plugins.set(["token": "a \"b\""], of: "p@m")
+        #expect(try SettingsFile.read(folder.appendingPathComponent("bin/given"))["token"] as? String == "a \"b\"")
+        #expect(try !read(folder.appendingPathComponent("calls")).contains("a \""))
+    }
+
     // MARK: Settings
 
     @Test("one value changes and the rest stays as it was written")
@@ -148,9 +162,15 @@ struct ManageExtensionsTests {
 
         let look = try item(.agent, "look", write("---\nname: look\ndescription: d\n---\n", "agents/look.md"))
         #expect(try OwnExtensions.switching(look, on: false, paths: paths).isEmpty)
-        try SettingsFile.apply(try OwnExtensions.switching(look, on: true, paths: paths), backups: paths.home.appendingPathComponent("backups"))
+        let allow = try OwnExtensions.switching(look, on: true, paths: paths)
+        #expect(allow[0].listChanges == ["- Agent(look)"] && on[0].listChanges == nil)
+        try SettingsFile.apply(allow, backups: paths.home.appendingPathComponent("backups"))
         let left = try SettingsFile.read(paths.userSettingsFile)
         #expect(SettingsFile.value(at: ["permissions", "deny"], in: left) as? [String] == ["Read(x)"])
+        _ = try write(#"{"skillOverrides":{"notes":"off"}}"#, "managed/managed-settings.json", in: folder)
+        #expect(throws: ExtensionProblem.managed("notes")) {
+            try OwnExtensions.switching(notes, on: true, paths: paths, managed: folder.appendingPathComponent("managed"))
+        }
         let rule = try item(.rule, "api", write("x", "rules/api.md"))
         #expect(!OwnExtensions.canSwitch(rule))
     }
@@ -277,6 +297,38 @@ struct ManageExtensionsTests {
     }
 
     // MARK: Making from what was recorded
+
+    @Test("what was asked for again and again is proposed first, and only what would be a new file")
+    func proposing() throws {
+        defer { try? fm.removeItem(at: folder) }
+        func candidate(_ kind: String, _ action: String, _ path: String, _ language: String = "markdown") -> [String: Any] {
+            ["id": kind, "kind": kind, "action": action, "title": kind, "roi": ["occurrences": 3, "sessions": 2],
+             "evidence": [["quote": "do it"]], "draft": ["path": path, "language": language, "content": skill]]
+        }
+        let data = try JSONSerialization.data(withJSONObject: ["candidates": [
+            candidate("context-bloat", "new", "/c/agents/a.md"), candidate("repeated-prompt", "new", "/c/skills/notes/SKILL.md"),
+            candidate("repeated-sequence", "improve", "/c/skills/x/SKILL.md"), candidate("repeated-instruction", "new", "/c/CLAUDE.md", "diff"),
+            candidate("allow", "new", "/c/settings.json", "json"),
+        ]])
+        let found = ExtensionProposal.all(in: data)
+        #expect(found.map(\.reason) == [.repeatedPrompt, .contextBloat])
+        #expect(found[0].draft.kind == .skill && found[0].quotes == ["do it"] && found[0].occurrences == 3)
+    }
+
+    @Test("a plugin is looked into only inside its marketplace's folder")
+    func previewing() throws {
+        defer { try? fm.removeItem(at: folder) }
+        _ = try write(skill, "m/p/skills/notes/SKILL.md", in: folder)
+        _ = try write("{}", "m/p/.mcp.json", in: folder)
+        let market = PluginMarketplace(name: "m", source: "", autoUpdate: nil, folder: folder.path + "/m")
+        func plugin(_ source: String) throws -> AvailablePlugin {
+            try JSONDecoder().decode(AvailablePlugin.self, from: Data(#"{"pluginId":"p@m","name":"p","source":"\#(source)"}"#.utf8))
+        }
+        let preview = try #require(PluginPreview(try plugin("./p"), in: market))
+        #expect(preview.skills == ["notes"] && preview.hasServers && !preview.hasHooks)
+        #expect(PluginPreview(try plugin("./../shop"), in: market) == nil)
+        #expect(PluginPreview(try plugin("https://x"), in: market) == nil)
+    }
 
     @Test("a model's answer becomes a draft with its files, and the request reaches it")
     func making() async throws {

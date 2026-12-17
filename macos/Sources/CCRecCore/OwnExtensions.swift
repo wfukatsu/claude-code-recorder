@@ -64,6 +64,7 @@ public enum ExtensionProblem: LocalizedError, Equatable {
     case exists(String)
     case changedMeanwhile(String)
     case notOwn(String)
+    case managed(String)
 
     public var errorDescription: String? { text(japanese: Locale.preferredLanguages.first?.hasPrefix("ja") == true) }
 
@@ -83,6 +84,8 @@ public enum ExtensionProblem: LocalizedError, Equatable {
             return japanese ? "同じ名前のものが既にあります: \(path)" : "There is one of this name already: \(path)"
         case .changedMeanwhile(let path):
             return japanese ? "開いたあとにファイルが変更されています。開き直してください: \(path)" : "The file was changed since it was opened. Open it again: \(path)"
+        case .managed(let name):
+            return japanese ? "組織の管理設定で決められているため、変更できません: \(name)" : "The organization's settings decide this, so it cannot be changed here: \(name)"
         case .notOwn(let path):
             return japanese ? "ここからは変更できない場所にあります: \(path)" : "It is in a place that is not changed from here: \(path)"
         }
@@ -271,8 +274,23 @@ public enum OwnExtensions {
     }
 
     /// What has to change in the settings for Claude Code to use the item, or not.
-    public static func switching(_ item: ExtensionItem, on: Bool, paths: CCRecPaths) throws -> [SettingsChange] {
+    public static func switching(
+        _ item: ExtensionItem, on: Bool, paths: CCRecPaths, managed: URL = URL(fileURLWithPath: "/Library/Application Support/ClaudeCode")
+    ) throws -> [SettingsChange] {
         guard canSwitch(item), let place = place(of: item) else { throw ExtensionProblem.notOwn(item.path ?? item.name) }
+        let parts = managed.appendingPathComponent("managed-settings.d")
+        let files = ((try? FileManager.default.contentsOfDirectory(at: parts, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "json" }
+        for file in files + [managed.appendingPathComponent("managed-settings.json")] {
+            let settings = try SettingsFile.read(file)
+            let denied = SettingsFile.value(at: ["permissions", "deny"], in: settings) as? [String] ?? []
+            if item.kind == .skill ? SettingsFile.value(at: ["skillOverrides", item.name], in: settings) != nil : denied.contains("Agent(\(item.name))") {
+                throw ExtensionProblem.managed(item.name)
+            }
+        }
+        return try switching(item, on: on, in: place, paths: paths)
+    }
+
+    private static func switching(_ item: ExtensionItem, on: Bool, in place: ExtensionPlace, paths: CCRecPaths) throws -> [SettingsChange] {
         // The first one wins for a value; lists add up.
         let files: [URL]
         let own: URL

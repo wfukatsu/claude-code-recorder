@@ -1,5 +1,55 @@
 import Foundation
 
+/// An extension that the recordings speak for, with the draft the engine made of them. No model has seen it.
+public struct ExtensionProposal: Equatable, Identifiable, Sendable {
+    /// What in the recordings speaks for it. A later engine may have others.
+    public enum Reason: String, Sendable, CaseIterable {
+        case repeatedPrompt = "repeated-prompt"
+        case repeatedSequence = "repeated-sequence"
+        case repeatedInstruction = "repeated-instruction"
+        case correctionsInFolder = "corrections-in-folder"
+        case repeatedResearch = "repeated-research"
+        case contextBloat = "context-bloat"
+        case heavyModel = "heavy-model"
+        case other
+    }
+
+    public let id: String
+    public let reason: Reason
+    public let title: String
+    public let why: String
+    public let project: String?
+    public let occurrences: Int
+    public let sessions: Int
+    /// What the person said, masked.
+    public let quotes: [String]
+    public let draft: ExtensionDraft
+
+    /// Those of an analysis that would be a new file of an extension: what was asked for again and again
+    /// first, then what would only save tokens.
+    public static func all(in analysisData: Data) -> [ExtensionProposal] {
+        let analysis = try? JSONSerialization.jsonObject(with: analysisData) as? [String: Any]
+        return (analysis?["candidates"] as? [[String: Any]] ?? []).compactMap { one in
+            guard one["action"] as? String == "new", let id = one["id"] as? String,
+                  let file = one["draft"] as? [String: Any], file["language"] as? String == "markdown",
+                  let path = file["path"] as? String, let content = file["content"] as? String,
+                  let draft = ExtensionDraft(path: path, content: content)
+            else { return nil }
+            let roi = one["roi"] as? [String: Any]
+            return ExtensionProposal(
+                id: id, reason: (one["kind"] as? String).flatMap(Reason.init) ?? .other, title: one["title"] as? String ?? draft.name, why: one["why"] as? String ?? "",
+                project: one["project"] as? String, occurrences: roi?["occurrences"] as? Int ?? 0, sessions: roi?["sessions"] as? Int ?? 0,
+                quotes: (one["evidence"] as? [[String: Any]] ?? []).compactMap { $0["quote"] as? String }, draft: draft)
+        }
+        .enumerated()
+        .sorted { a, b in
+            let order = [a, b].map { Reason.allCases.firstIndex(of: $0.element.reason) ?? 0 }
+            return order[0] == order[1] ? a.offset < b.offset : order[0] < order[1]
+        }
+        .map(\.element)
+    }
+}
+
 /// Has a model write one extension from what the person asks for and what the recordings show of it.
 public enum ExtensionMaker {
     public struct Made: Equatable, Sendable {

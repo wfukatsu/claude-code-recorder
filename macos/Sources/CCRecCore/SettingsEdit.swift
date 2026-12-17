@@ -154,6 +154,15 @@ public struct SettingsChange: Equatable, Sendable {
         self.after = after.map(Self.json)
     }
 
+    /// For a list of texts, only what is put in (`+`) or taken out (`-`); else nil.
+    public var listChanges: [String]? {
+        func list(_ text: String?) -> [String]? {
+            text.map { (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String] } ?? []
+        }
+        guard after?.hasPrefix("[") == true || before?.hasPrefix("[") == true, let old = list(before), let new = list(after) else { return nil }
+        return new.filter { !old.contains($0) }.map { "+ \($0)" } + old.filter { !new.contains($0) }.map { "- \($0)" }
+    }
+
     private static func json(_ value: Any) -> String {
         if let list = value as? [String] {
             return list.isEmpty ? "[]" : "[\n" + list.map { "      " + JSONText.quoted($0) }.joined(separator: ",\n") + "\n    ]"
