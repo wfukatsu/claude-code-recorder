@@ -314,6 +314,7 @@ final class AppStore {
     var selectedExtensionId: String?
     var extensionDetail: ExtensionDetail?
     var extensionDetailError: String?
+    @ObservationIgnored private(set) lazy var extensionManager = ExtensionManager(store: self)
     /// Account and period of the answers above; an answer to an earlier question is dropped.
     private var extensionsAskedFor: ExtensionQuestion?
 
@@ -668,14 +669,22 @@ final class AppStore {
         optimizerTask?.cancel()
     }
 
-    func runOptimizer(target: OptimizeTarget, category: OptimizeCategory, days: Int?, sinceLast: Bool) {
-        guard !isRunningOptimizer, let (resolved, apiKey) = readyCoachBackend() else { return }
-        let backend: SetupOptimizerRunner.Backend
+    /// What a draft is written with, or nil with the reason in `errorMessage`.
+    func optimizerBackend() -> SetupOptimizerRunner.Backend? {
+        guard let (resolved, apiKey) = readyCoachBackend() else { return nil }
         switch resolved {
-        case .anthropicAPI: backend = .anthropicAPI(key: apiKey ?? "", model: analysisModel)
-        case .claudeCLI(let url): backend = .claudeCLI(url, model: claudeCLIPassModel ? analysisModel : nil)
-        case .unavailable: return
+        case .anthropicAPI: return .anthropicAPI(key: apiKey ?? "", model: analysisModel)
+        case .claudeCLI(let url): return .claudeCLI(url, model: claudeCLIPassModel ? analysisModel : nil)
+        case .unavailable: return nil
         }
+    }
+
+    func analyzeSetup(_ request: OptimizeAnalyzeRequest) async throws -> Data {
+        try await supervisor.ensureClient().optimizeAnalyzeRaw(request)
+    }
+
+    func runOptimizer(target: OptimizeTarget, category: OptimizeCategory, days: Int?, sinceLast: Bool) {
+        guard !isRunningOptimizer, let backend = optimizerBackend() else { return }
         let request = OptimizeAnalyzeRequest(
             target: target, accountId: selectedAccountId, days: days, since: sinceLast ? "last" : nil, category: category)
         isRunningOptimizer = true

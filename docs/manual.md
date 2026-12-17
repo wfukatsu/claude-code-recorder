@@ -314,9 +314,50 @@ This one is in the macOS app, not in the browser. "Extensions" (`⌘7`) lists th
 3. Change the period, search, or filter to narrow the list. While you search, the groups with a match are open.
 4. Select a row to read its text, where it is, and why it is or is not in use. A session under "Sessions that used it" opens on a click.
 
-The app changes nothing. Remove or disable an extension in Claude Code or in its folder.
+Looking at the list changes nothing. How to change something is in the next section.
 
 "No use recorded" is not "never used". Use from before ccrec was installed, in a deleted session, or left out of the recording is not known. What each state means is in the [reference](reference.md#extensions-of-claude-code).
+
+### Making, managing and sharing extensions (macOS app)
+
+The same "Extensions" screen can change them. Before anything is done you see what it is done to, the scope, and the command that runs or the setting that is rewritten. Nothing changes until you agree. Running sessions see the change after `/reload-plugins` or a restart.
+
+**Making one from past exchanges**
+
+1. Click "Make…". On the left is what the recordings of the last 90 days speak for, such as work you ask for again and again and instructions you repeat.
+2. Click "Ask for This" on one of them, or write what you want in your own words on the right. Choose the kind (skill, command, subagent, rule) and where to save it, if you like.
+3. Click "Write the Draft". A model writes it from your earlier prompts about the same thing, what was done then, and what you had to set right. It runs the same way as the Setup Optimizer.
+4. Read the draft, change it if needed, and save it. It never replaces one of the same name.
+
+"Open a Simple Draft" opens a draft put together from the recordings without a model. "Write from Nothing…" lets you write it all yourself.
+
+**Your own and a project's extensions**
+
+Select an item; the buttons are at the top of its details.
+
+| Button | What it does |
+|---|---|
+| Edit | Changes the text. If the file was changed since you opened it, it is not saved and you are told |
+| Disable, Enable | Changes `skillOverrides` for a skill, and `Agent(name)` in `permissions.deny` for a subagent: in `~/.claude/settings.json` for your own, in `.claude/settings.local.json` for a project's. There is no setting that turns off one command or one rule |
+| Delete | Moves it to the Trash, a skill with its whole folder. Of a link, only the link |
+| More → Copy To, Move To | Between your own and a project's, or between projects |
+
+Only the one value in a settings file changes. The file as it was is kept in `~/.ccrec/backups/`.
+
+**Plugins**
+
+Select the heading of a plugin in the list, or click "Plugins…". You can enable, disable, update and uninstall plugins, search for and install them, add and remove marketplaces, and turn automatic updates of a marketplace on or off. "Update All…" checks the marketplaces and then updates everything. A plugin that asks for values has "Options…"; what you type goes to `claude` on its standard input, and the app does not keep it. This uses the `claude` command.
+
+A plugin is handled as a whole: one skill of it cannot be turned off alone. What comes with Claude Code, is synced from claude.ai or is managed by an organization cannot be changed here. A plugin can run programs with your rights, so install only what you trust.
+
+**Sharing them as a package**
+
+1. Click "Package…" and choose the skills, commands and subagents to put in.
+2. Give it a name, a description, a version and a folder.
+3. Lines that may hold a secret, paths of this Mac and email addresses are listed, and you have to confirm them first. The check does not find everything, so read the files before you share them. `.env` files, key files and links are left out.
+4. Click "Make". You get a folder with the plugin and a marketplace definition, and a ZIP. The result of `claude plugin validate` is shown too.
+
+Put the folder into a Git repository, and others can use it with `/plugin marketplace add <owner>/<repository>` and `/plugin install <name>@<marketplace>`. The app itself publishes and uploads nothing. Made again in the same folder, the version goes up by one and the other plugins there stay. Claude Code's plugins cannot carry rules or `CLAUDE.md` files.
 
 ## 4. Looking from the command line
 
@@ -774,6 +815,7 @@ A recording is running at that moment. Wait a few seconds and delete again.
 | `~/.ccrec/logs/ingest.log` | When ingests were started and what they did |
 | `~/.ccrec/logs/hook.err` | The hooks' errors |
 | `~/.ccrec/drivers/` | Where further JDBC drivers go |
+| `~/.ccrec/backups/` | Claude Code settings as they were before the macOS app changed them |
 | `~/.ccrec/prompt-coach/`, `~/.ccrec/setup-optimizer/` | The reports of the two skills, and the record of each run |
 | `~/.claude/settings.json` | Claude Code's settings; the hooks go here |
 | `~/.claude/settings.json.ccrec-bak` | The settings as they were before the hooks |

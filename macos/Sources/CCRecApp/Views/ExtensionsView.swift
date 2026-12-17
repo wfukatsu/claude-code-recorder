@@ -19,7 +19,7 @@ struct ExtensionsView: View {
     /// Without this Mac's state nothing is a candidate, and everything is there because it was used.
     private var tab: ExtensionTab { notInstalledReason == nil ? store.extensionTab : .all }
 
-    /// A heading can be selected, to move over it with the keyboard, but has no details.
+    /// A heading can be selected too; a plugin's has details of its own.
     private var selection: Binding<String?> {
         Binding(
             get: { store.selectedExtensionId ?? selectedGroupId },
@@ -55,6 +55,10 @@ struct ExtensionsView: View {
                     ExtensionDetailView(store: store, row: selected)
                         .id(selected.id)
                         .frame(minWidth: 300, idealWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
+                } else if let group = groups.first(where: { $0.id == selectedGroupId }), case .plugin(let id) = group.source {
+                    PluginGroupDetail(store: store, pluginId: id, count: group.rows.count) { selectedGroupId = nil }
+                        .id(id)
+                        .frame(minWidth: 300, idealWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
         }
@@ -62,6 +66,7 @@ struct ExtensionsView: View {
         // screen would ask for that height and grow out of the window.
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
         .background(CCRecTheme.canvas)
+        .extensionManaging(store)
         .onAppear { Task { await store.loadExtensions() } }
         .onChange(of: store.extensionQuery.isFiltering) { store.closedExtensionGroups = [] }
         .onChange(of: store.extensionDays) { Task { await store.loadExtensions() } }
@@ -95,6 +100,7 @@ struct ExtensionsView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .frame(width: 280)
+            if notInstalledReason == nil { manageButtons(l) }
             Button {
                 Task { await store.loadExtensions(reload: true) }
             } label: {
@@ -103,6 +109,21 @@ struct ExtensionsView: View {
             .labelStyle(.iconOnly)
             .help(l.t("一覧と使用実績を読み直す", "Read the list and the usage again"))
         }
+    }
+
+    @ViewBuilder
+    private func manageButtons(_ l: L10n) -> some View {
+        let manager = store.extensionManager
+        Group {
+            Button(l.t("作る…", "Make…")) { manager.sheet = .make }
+                .help(l.t("過去のやりとりから、または空の状態から、拡張機能を作る", "Make an extension, from past exchanges or from nothing"))
+            Button(l.t("プラグイン…", "Plugins…")) { manager.sheet = .plugins }
+                .help(l.t("プラグインの追加・更新・削除と、配布元の管理", "Add, update and remove plugins, and manage marketplaces"))
+            Button(l.t("パッケージ…", "Package…")) { manager.openPackaging() }
+                .help(l.t("自分の拡張機能を、配布できるプラグインにまとめる", "Put your own extensions into a plugin to share"))
+        }
+        .fixedSize()
+        .disabled(manager.isBusy)
     }
 
     private func tabs(_ queried: [ExtensionRow], _ groups: [ExtensionGroup], _ l: L10n) -> some View {
@@ -539,6 +560,7 @@ private struct ExtensionDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 title(l)
+                OwnExtensionActions(store: store, item: row.item)
                 if row.item.installed != nil || row.item.path != nil { state(l) }
                 usage(l)
                 sessions(l)
@@ -836,7 +858,7 @@ private extension ExtensionGroup.Source {
     }
 }
 
-private extension ExtensionKind {
+extension ExtensionKind {
     func label(_ l: L10n) -> String {
         switch self {
         case .skill: return "Skill"

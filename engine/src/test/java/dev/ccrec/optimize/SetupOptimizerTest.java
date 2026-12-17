@@ -520,6 +520,31 @@ class SetupOptimizerTest {
   }
 
   @Test
+  void whatWasAskedForBeforeAboutTheSameIsListedClosestFirst() {
+    session("s1", shop);
+    prompt("Write the release notes for version 3 from the merged pull requests, password=hunter2hunter2");
+    bash("gh pr list --state merged");
+    prompt("No, list the breaking changes of the release first");
+    prompt("ok");
+    prompt("Why is the login page so slow on the old phones we have here?");
+    message("main", "user_prompt", null, null, "Write the release notes for version 9", "{\"prompt_source\":\"sdk\"}", null, null);
+    SetupOptimizer.Request plain = request("all", null, null, null, "skills");
+    assertFalse(analyze(plain).has("related"));
+    JsonNode related =
+        analyze(
+                new SetupOptimizer.Request(
+                    "all", null, null, plain.accountId(), null, null, null, "skills", 30, true, "a skill that writes release notes from merged pull requests"))
+            .path("related");
+    JsonNode first = related.get(0);
+    assertTrue(first.path("prompt").asText().startsWith("Write the release notes for version 3"), related.toString());
+    assertFalse(related.toString().contains("hunter2"), related.toString());
+    assertEquals("Bash(gh pr list)", first.path("steps").get(0).asText());
+    assertTrue(first.path("correctedBy").asText().contains("breaking changes"), related.toString());
+    assertFalse(related.toString().contains("login page"), related.toString());
+    assertFalse(related.toString().contains("version 9"), related.toString());
+  }
+
+  @Test
   void aRequestThatMakesNoSenseIsRefused() {
     assertThrows(IllegalArgumentException.class, () -> analyze(request("some", null, null, null, "all")));
     assertThrows(IllegalArgumentException.class, () -> analyze(request("session", null, null, null, "all")));
