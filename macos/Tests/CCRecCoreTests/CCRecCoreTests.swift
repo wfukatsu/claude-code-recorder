@@ -531,6 +531,56 @@ struct ExtensionListTests {
         #expect(ExtensionListQuery.plugins(in: rows) == ["kit@m"])
     }
 
+    @Test("Each tab has its part of the list")
+    func tabs() throws {
+        let rows = try rows(
+            [
+                Self.item("idle"), Self.item("off", enabled: "disabled"), Self.item("called"), Self.item("read", kind: "rule"),
+                Self.item("uncounted"), Self.item("open"), Self.item("gone", enabled: nil, installed: "recorded"),
+            ],
+            usage: ["called": "used", "read": "loaded", "uncounted": "used_uncounted", "open": "undecidable", "gone": "used"]
+        )
+        #expect(rows.filter(ExtensionTab.candidates.contains).map(\.name) == ["idle"])
+        #expect(rows.filter(ExtensionTab.used.contains).map(\.name) == ["called", "read", "uncounted", "gone"])
+        #expect(rows.filter(ExtensionTab.all.contains).count == rows.count)
+    }
+
+    @Test("Rows are grouped by where they came from: unused plugins first, then the largest")
+    func groups() throws {
+        func plugin(_ name: String, _ id: String, enabled: String = "enabled") -> String {
+            Self.item(name, scope: "plugin", enabled: enabled, plugin: id)
+        }
+        let rows = try rows(
+            [
+                Self.item("mine"),
+                Self.item("shop", scope: "project", project: "/w/shop"), Self.item("blog", scope: "project", project: "/w/blog"),
+                plugin("big:1", "big@m"), plugin("big:2", "big@m"), plugin("big:3", "big@m"), plugin("big:used", "big@m"),
+                plugin("idle:1", "idle@m"), plugin("idle:2", "idle@m", enabled: "disabled"),
+                plugin("off:1", "off@m", enabled: "disabled"),
+                plugin("open:1", "open@m"), plugin("open:2", "open@m"),
+            ],
+            usage: ["big:used": "used", "open:2": "undecidable"]
+        )
+        let all = ExtensionGroup.of(rows, in: rows)
+        #expect(all.map(\.source) == [
+            .plugin("idle@m"), .plugin("big@m"), .plugin("open@m"), .project, .personal, .plugin("off@m"),
+        ])
+        // A disabled plugin is no news, and one with an item that cannot be judged may be in use.
+        #expect(all.map(\.isUnusedPlugin) == [true, false, false, false, false, false])
+
+        // What is hidden still counts: the used item of "big" is not among the candidates.
+        let candidates = ExtensionGroup.of(rows.filter(\.isCandidate), in: rows)
+        #expect(candidates.first { $0.source == .plugin("big@m") }?.rows.count == 3)
+        #expect(candidates.filter(\.isUnusedPlugin).map(\.source) == [.plugin("idle@m")])
+        #expect(!candidates.contains { $0.source == .plugin("off@m") })
+    }
+
+    @Test("Before the usage is known no plugin is called unused")
+    func groupsBeforeUsage() throws {
+        let rows = try rows([Self.item("kit:x", scope: "plugin", plugin: "kit@m")])
+        #expect(ExtensionGroup.of(rows, in: rows).map(\.isUnusedPlugin) == [false])
+    }
+
     @Test("A value this version does not know is unknown, not an error")
     func unknownValues() throws {
         let item = try #require(try rows([Self.item("x", kind: "hologram", scope: "galaxy", enabled: "perhaps")]).first?.item)

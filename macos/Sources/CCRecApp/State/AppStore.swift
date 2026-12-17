@@ -302,6 +302,10 @@ final class AppStore {
     // Extensions of Claude Code
     var extensionDays: Int = 0
     var extensionQuery = ExtensionListQuery()
+    var extensionTab = ExtensionTab.candidates
+    /// The groups opened by hand. While the list is filtered every group is open, but for those closed since.
+    var openExtensionGroups: Set<String> = []
+    var closedExtensionGroups: Set<String> = []
     var extensionList: ExtensionListResponse?
     var extensionListError: String?
     /// nil while the recordings are being read, and when that failed.
