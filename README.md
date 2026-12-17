@@ -44,6 +44,8 @@ npm install -g github:wfukatsu/claude-code-recorder
 
 It is not published to the npm registry.
 
+There is also a macOS app, on the same release page. It is not notarized by Apple, so macOS stops it the first time: see [The macOS app](docs/manual.md#the-macos-app) for how to open it.
+
 ## Getting started
 
 ```bash
