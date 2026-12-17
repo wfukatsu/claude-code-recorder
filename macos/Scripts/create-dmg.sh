@@ -8,7 +8,7 @@ set -euo pipefail
 
 APP_DIR=""
 ARCH="$(uname -m)"
-VERSION="1.7.0"
+VERSION="1.8.0"
 OUT_DIR=""
 
 while [[ $# -gt 0 ]]; do

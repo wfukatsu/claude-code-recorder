@@ -40,7 +40,7 @@ macOS アプリの画面です。
 
 ```bash
 gh release download --repo wfukatsu/claude-code-recorder --pattern '*.tgz'
-npm install -g ./claude-code-recorder-1.7.0.tgz
+npm install -g ./claude-code-recorder-1.8.0.tgz
 ```
 
 リポジトリから直接入れることもできます。この場合はインストール時にエンジンをビルドするので、JDK 17 以降とネットワーク接続が必要です。

@@ -33,7 +33,7 @@ APPLE_NOTARY_PROFILE="..." \
 macos/Scripts/sign-and-notarize.sh macos/dist/CCRec.app
 
 # 5. Create compressed DMG + ZIP + SHA-256
-macos/Scripts/create-dmg.sh --app macos/dist/CCRec.app --arch arm64 --version 1.7.0 --out macos/dist/artifacts
+macos/Scripts/create-dmg.sh --app macos/dist/CCRec.app --arch arm64 --version 1.8.0 --out macos/dist/artifacts
 ```
 
 > Note: If `xcode-select` points to Command Line Tools instead of Xcode.app, pass Xcode's SwiftUI macro plugin directory when invoking `swift test` directly:
