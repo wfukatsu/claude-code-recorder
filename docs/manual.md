@@ -77,6 +77,27 @@ account  emp-alice  via env
 
 The last line says which account recordings are filed under. For a line that says `FAIL`, see [When something goes wrong](#9-when-something-goes-wrong).
 
+### The macOS app
+
+The app is optional. It shows the same recordings (`~/.ccrec`) in a window and in the menu bar, and needs macOS 14 or later.
+
+1. Download the `.dmg` from the [latest release](https://github.com/wfukatsu/claude-code-recorder/releases/latest): `arm64` for a Mac with Apple silicon, `x86_64` for an Intel Mac.
+2. Open it and put `CCRec.app` into the Applications folder.
+3. Open the app. macOS stops it the first time, as described below.
+
+#### Opening it the first time
+
+The app is not notarized by Apple, so macOS says that it cannot check it for malicious software. Go on only when you downloaded it from the release page of this repository.
+
+1. Close the warning with "Done". Do not choose "Move to Trash".
+2. Open System Settings > Privacy & Security and scroll down to Security.
+3. Click "Open Anyway" next to the message about CCRec. The button is there for about an hour after you tried to open the app.
+4. Confirm, and enter your login password when asked.
+
+From then on it opens as any other app. A new version may ask again. Apple describes the steps in [Open a Mac app from an unknown developer](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac).
+
+The `ccrec` command installed with npm is not affected.
+
 ## 2. Recording
 
 ### Recording as you go

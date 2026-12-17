@@ -44,6 +44,8 @@ npm install -g github:wfukatsu/claude-code-recorder
 
 npm のレジストリには公開していません。
 
+同じリリースページに macOS アプリもあります。Apple の公証を受けていないため、初回は macOS に止められます。開き方は[操作マニュアル](docs/manual.ja.md#macos-アプリを使う)にあります。
+
 ## はじめかた
 
 ```bash
